@@ -334,10 +334,10 @@ public:
     float GradeDThreshold = 40.0f;
     
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Evaluation|Status", meta=(ClampMin="1.0"))
-    float KnowledgeScoreMax = 30.0f;
+    float KnowledgeScoreMax = 70.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Evaluation|Status", meta=(ClampMin="1.0"))
-    float HappinessScoreMax = 30.0f;
+    float HappinessScoreMax = 70.0f;
 
     UPROPERTY(BlueprintReadOnly, Category="Investory|Evaluation")
     FInvestoryPlayerProgress Progress;

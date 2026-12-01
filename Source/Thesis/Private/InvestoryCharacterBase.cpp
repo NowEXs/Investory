@@ -4,6 +4,7 @@
 #include "InvestoryTurnFlowComponent.h"
 #include "InvestoryEvaluationComponent.h"
 #include "InvestoryLearningComponent.h"
+#include "InvestoryEndlessComponent.h"
 
 #define LOCTEXT_NAMESPACE "InvestoryCharacterBase"
 
@@ -16,6 +17,7 @@ AInvestoryCharacterBase::AInvestoryCharacterBase()
     TurnFlowComponent = CreateDefaultSubobject<UInvestoryTurnFlowComponent>(TEXT("InvestoryTurnFlow"));
     EvaluationComponent = CreateDefaultSubobject<UInvestoryEvaluationComponent>(TEXT("InvestoryEvaluation"));
     LearningComponent = CreateDefaultSubobject<UInvestoryLearningComponent>(TEXT("InvestoryLearning"));
+    EndlessComponent = CreateDefaultSubobject<UInvestoryEndlessComponent>(TEXT("InvestoryEndless"));
 }
 
 FInvestoryGameplayTurnResult AInvestoryCharacterBase::StartGameplayTurn()
@@ -121,6 +123,10 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
     OutResult.bForcedThroughBurnout = bBurnout && bForceThroughBurnout;
 
     int32 HappinessCost = FMath::Max(0, HappinessCostPerRoll);
+    if (EndlessComponent)
+    {
+        HappinessCost += EndlessComponent->ConsumeSetbackOnSuccessfulRoll(StatusComponent->Happiness);
+    }
     if (OutResult.bForcedThroughBurnout)
     {
         HappinessCost += FMath::Max(0, ExtraHappinessCostWhenForcingBurnout);
@@ -137,12 +143,18 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
     {
         OutResult.bLivingExpenseDue = true;
         const float SpendableCash = GetSpendableMoney();
+        const float PossibleDiscount = EndlessComponent ? EndlessComponent->PeekLivingExpenseDiscount() : 0.0f;
+        const float PayableExpense = FMath::Max(0.0f, LivingExpenseAmount - PossibleDiscount);
 
-        if (SpendableCash + KINDA_SMALL_NUMBER >= LivingExpenseAmount)
+        if (SpendableCash + KINDA_SMALL_NUMBER >= PayableExpense)
         {
-            StatusComponent->ChangeMoney(-LivingExpenseAmount);
+            if (EndlessComponent && PossibleDiscount > 0.0f)
+            {
+                EndlessComponent->ConsumeLivingExpenseDiscount();
+            }
+            StatusComponent->ChangeMoney(-PayableExpense);
             OutResult.bLivingExpensePaid = true;
-            OutResult.MoneySpent = LivingExpenseAmount;
+            OutResult.MoneySpent = PayableExpense;
         }
         else
         {
@@ -160,7 +172,7 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
     {
         EvaluationComponent->RecordLivingExpense(
             OutResult.bLivingExpensePaid,
-            LivingExpenseAmount,
+            OutResult.bLivingExpensePaid ? OutResult.MoneySpent : LivingExpenseAmount,
             StatusComponent->Money, StatusComponent->Happiness, StatusComponent->Knowledge);
     }
 
@@ -214,9 +226,12 @@ bool AInvestoryCharacterBase::TryRestInsteadOfRoll(FInvestoryRestResult& OutResu
         return false;
     }
 
-    const float Cost = FMath::Max(0.0f, RestMoneyCost);
-    const int32 Gain = FMath::Max(0, RestHappinessGain);
+    const float NormalCost = FMath::Max(0.0f, RestMoneyCost);
     const float SpendableCash = GetSpendableMoney();
+    const bool bCoupon = EndlessComponent && EndlessComponent->GetFreeRestCredits() > 0;
+    const bool bEmergency = !bCoupon && SpendableCash + KINDA_SMALL_NUMBER < NormalCost && StatusComponent->IsBurnout();
+    const float Cost = (bCoupon || bEmergency) ? 0.0f : NormalCost;
+    const int32 Gain = bEmergency ? FMath::Max(0, EmergencyFreeRestHappinessGain) : FMath::Max(0, RestHappinessGain);
 
     if (SpendableCash + KINDA_SMALL_NUMBER < Cost)
     {
@@ -225,6 +240,11 @@ bool AInvestoryCharacterBase::TryRestInsteadOfRoll(FInvestoryRestResult& OutResu
             FText::AsNumber(Cost));
         return false;
     }
+    if (bCoupon && EndlessComponent)
+    {
+        EndlessComponent->ConsumeFreeRestCredit();
+    }
+    OutResult.bEmergencyFreeRest = bEmergency;
 
     if (Cost > 0.0f)
     {
@@ -234,8 +254,9 @@ bool AInvestoryCharacterBase::TryRestInsteadOfRoll(FInvestoryRestResult& OutResu
 
     if (Gain > 0)
     {
+        const int32 BeforeRest = StatusComponent->Happiness;
         StatusComponent->ChangeHappiness(Gain);
-        OutResult.HappinessGained = Gain;
+        OutResult.HappinessGained = FMath::Max(0, StatusComponent->Happiness - BeforeRest);
     }
 
     if (EvaluationComponent)
@@ -270,6 +291,36 @@ void AInvestoryCharacterBase::RestInsteadOfRoll()
 {
     FInvestoryRestResult Ignored;
     TryRestInsteadOfRoll(Ignored);
+}
+
+FInvestoryEndlessLapReport AInvestoryCharacterBase::CompleteEndlessBoardLap(int32 CompletedLaps)
+{
+    // InvestmentComponent uses the most recently registered market prices.
+    const float PortfolioValue = InvestmentComponent ? InvestmentComponent->GetTotalPortfolioMarketValue() : 0.0f;
+    return bEndlessModeEnabled && EndlessComponent ? EndlessComponent->CompleteBoardLap(CompletedLaps, PortfolioValue)
+        : FInvestoryEndlessLapReport();
+}
+
+void AInvestoryCharacterBase::ApplyBalancedEventOutcome(float MoneyDelta, int32 HappinessDelta, int32 KnowledgeDelta)
+{
+    float EconomicMultiplier = 1.0f;
+    if (bEndlessModeEnabled && EndlessComponent)
+    {
+        switch (EndlessComponent->GetCurrentEconomyPhase())
+        {
+        case EInvestoryEndlessEconomyPhase::RisingCosts:
+            EconomicMultiplier = MoneyDelta < 0.0f ? 1.10f : 1.0f; break;
+        case EInvestoryEndlessEconomyPhase::Slowdown:
+            EconomicMultiplier = MoneyDelta < 0.0f ? 1.15f : 0.90f; break;
+        case EInvestoryEndlessEconomyPhase::Recovery:
+            EconomicMultiplier = MoneyDelta < 0.0f ? 0.90f : 1.10f; break;
+        default: break;
+        }
+    }
+    const float BalancedMoney = FMath::Clamp(MoneyDelta * EconomicMultiplier,
+        -FMath::Max(0.0f, MaxEventMoneyLoss), FMath::Max(0.0f, MaxEventMoneyGain));
+    // Never spend cash already reserved for pending investment orders.
+    ApplyStatusChange(FMath::Max(-GetSpendableMoney(), BalancedMoney), HappinessDelta, KnowledgeDelta);
 }
 
 void AInvestoryCharacterBase::ApplyStatusChange(float MoneyDelta, int32 HappinessDelta, int32 KnowledgeDelta)
@@ -315,6 +366,11 @@ void AInvestoryCharacterBase::BeginEvaluationSession(float InitialMoney, int32 I
 {
     bInvestmentReminderShownYear3 = false;
     bInvestmentReminderShownYear4 = false;
+    if (StatusComponent)
+    {
+        StatusComponent->ResetKnowledgeGainForNewLap();
+    }
+    PriceAnchors.Reset();
 
     if (LearningComponent)
     {
@@ -323,6 +379,10 @@ void AInvestoryCharacterBase::BeginEvaluationSession(float InitialMoney, int32 I
     if (EvaluationComponent)
     {
         EvaluationComponent->BeginSession(InitialMoney, InitialHappiness, InitialKnowledge, MoveTemp(SessionLabel));
+    }
+    if (EndlessComponent)
+    {
+        EndlessComponent->ResetEndlessRun();
     }
 }
 
@@ -342,7 +402,7 @@ bool AInvestoryCharacterBase::TryGetLateGameInvestmentReminder(int32 GameYear,
     OutMessage = FText::GetEmpty();
     OutSharesHeld = 0;
 
-    if (!InvestmentComponent || !EvaluationComponent || (GameYear != 3 && GameYear != 4))
+    if (bEndlessModeEnabled || !InvestmentComponent || !EvaluationComponent || (GameYear != 3 && GameYear != 4))
     {
         return false;
     }
@@ -819,15 +879,23 @@ void AInvestoryCharacterBase::CalculateFluctuatedPrices(
             continue;
         }
 
-        const float ChangePercent = FMath::FRandRange(
-            MinChangePercent,
-            MaxChangePercent
-        );
-
-        const float NewPrice = FMath::Max(
-            MinimumPrice,
-            CurrentPrice * (1.0f + ChangePercent)
-        );
+        float ChangePercent = FMath::FRandRange(MinChangePercent, MaxChangePercent);
+        float NewPrice = CurrentPrice;
+        if (bUseEndlessPriceGuard)
+        {
+            // Anchor is captured on first encounter in this run. A small mean reversion
+            // limits compounding inflation in normal random fluctuations over many laps.
+            float& Anchor = PriceAnchors.FindOrAdd(StockIds[Index], CurrentPrice);
+            Anchor = FMath::Max(1.0f, Anchor);
+            ChangePercent -= 0.005f * FMath::Clamp((CurrentPrice - Anchor) / Anchor, -3.0f, 3.0f);
+            NewPrice = FMath::Clamp(CurrentPrice * (1.0f + ChangePercent),
+                FMath::Max(MinimumPrice, Anchor * FMath::Clamp(MinPriceToAnchorRatio, 0.01f, 1.0f)),
+                FMath::Max(MinimumPrice, Anchor * FMath::Max(1.0f, MaxPriceToAnchorRatio)));
+        }
+        else
+        {
+            NewPrice = FMath::Max(MinimumPrice, CurrentPrice * (1.0f + ChangePercent));
+        }
 
         NewPrices.Add(
             FMath::RoundToFloat(NewPrice * 100.0f) / 100.0f

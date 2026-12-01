@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "InvestoryTurnFlowComponent.h"
+#include "InvestoryEndlessComponent.h"
 #include "InvestoryEvaluationComponent.h"
 #include "InvestoryLearningComponent.h"
 #include "InvestoryCharacterBase.generated.h"
@@ -52,6 +53,9 @@ struct FInvestoryRestResult
     bool bSuccess = false;
 
     UPROPERTY(BlueprintReadOnly, Category="Investory|Rest")
+    bool bEmergencyFreeRest = false;
+
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Rest")
     float MoneySpent = 0.0f;
 
     UPROPERTY(BlueprintReadOnly, Category="Investory|Rest")
@@ -88,6 +92,36 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investory|Components")
     TObjectPtr<UInvestoryLearningComponent> LearningComponent;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investory|Components")
+    TObjectPtr<UInvestoryEndlessComponent> EndlessComponent;
+
+    /** Enables new progression rules. The existing BP four-lap ending must also be removed. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless")
+    bool bEndlessModeEnabled = true;
+
+    /** On passing START after completing a full circuit, call ONCE with 1,2,3,... (not board position). */
+    UFUNCTION(BlueprintCallable, Category="Investory|Endless")
+    FInvestoryEndlessLapReport CompleteEndlessBoardLap(int32 CompletedLaps);
+
+    /** Optional: use for an event/scam outcome when migrating BP; does not change stock trades or Shop pricing. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Endless|Balance")
+    void ApplyBalancedEventOutcome(float MoneyDelta, int32 HappinessDelta, int32 KnowledgeDelta);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Balance", meta=(ClampMin="0.0"))
+    float MaxEventMoneyGain = 700.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Balance", meta=(ClampMin="0.0"))
+    float MaxEventMoneyLoss = 900.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Balance")
+    bool bUseEndlessPriceGuard = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Balance", meta=(ClampMin="1.0"))
+    float MaxPriceToAnchorRatio = 4.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Balance", meta=(ClampMin="0.01", ClampMax="1.0"))
+    float MinPriceToAnchorRatio = 0.25f;
+
     // ---- Pressure rules ----------------------------------------------------
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Turn Rules", meta=(ClampMin="0"))
     int32 HappinessCostPerRoll = 1;
@@ -105,13 +139,16 @@ public:
     int32 UnpaidExpenseHappinessPenalty = 5;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Turn Rules", meta=(ClampMin="0"))
-    int32 RestHappinessGain = 10;
+    int32 RestHappinessGain = 12;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Turn Rules", meta=(ClampMin="0.0"))
-    float RestMoneyCost = 1000.0f;
+    float RestMoneyCost = 300.0f;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investory|Turn")
     int32 RollCount = 0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Balance", meta=(ClampMin="0"))
+    int32 EmergencyFreeRestHappinessGain = 6;
 
     // ---- High-level turn flow ---------------------------------------------
 
@@ -323,6 +360,9 @@ public:
     bool ExportInvestoryEvaluationCsv(FString FolderLabel, FString& OutDirectory, FText& OutMessage) const;
 
 private:
+    /** Observed market prices at the start of this run, used as soft anchors for endless price fluctuations. */
+    TMap<FName, float> PriceAnchors;
+
     /** Once per year per gameplay session. Reset when BeginEvaluationSession starts. */
     UPROPERTY(Transient)
     bool bInvestmentReminderShownYear3 = false;

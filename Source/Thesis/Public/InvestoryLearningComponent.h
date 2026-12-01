@@ -197,9 +197,9 @@ class THESIS_API UInvestoryLearningComponent : public UActorComponent
 public:
     UInvestoryLearningComponent();
 
-    // Thesis 3.5.1: exam is accessible ONLY when Knowledge is greater than 30.
+    // Endless: exams can be taken after learning exposure, even before unlocking hints.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Learning|Final Exam", meta=(ClampMin="0"))
-    int32 MinimumKnowledgeToStartExam = 31;
+    int32 MinimumKnowledgeToStartExam = 0;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Learning|Final Exam", meta=(ClampMin="0"))
     int32 KnowledgeForExamHint = 15;
@@ -217,13 +217,13 @@ public:
     float ExamHighRewardThreshold = 80.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Learning|Final Exam Reward", meta=(ClampMin="0.0"))
-    float ExamHighMoneyReward = 1000.0f;
+    float ExamHighMoneyReward = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Learning|Final Exam Reward", meta=(ClampMin="0.0", ClampMax="100.0"))
     float ExamMidRewardThreshold = 60.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Learning|Final Exam Reward", meta=(ClampMin="0.0"))
-    float ExamMidMoneyReward = 500.0f;
+    float ExamMidMoneyReward = 0.0f;
 
     UPROPERTY(BlueprintReadOnly, Category="Investory|Learning")
     TArray<EInvestoryLearningConcept> ExposedConcepts;
