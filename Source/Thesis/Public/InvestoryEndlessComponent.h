@@ -49,6 +49,22 @@ struct FInvestoryEndlessLapReport
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") FString RoundGrade = TEXT("F");
 };
 
+/** Read-only cumulative report. No replay of a prior lap's reward/penalty. */
+USTRUCT(BlueprintType)
+struct FInvestoryEndlessFinalReport
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly) int32 TotalLaps = 0;
+    UPROPERTY(BlueprintReadOnly) int32 MilestonesCleared = 0;
+    UPROPERTY(BlueprintReadOnly) float AverageScore = 0.f;
+    UPROPERTY(BlueprintReadOnly) float BestScore = 0.f;
+    UPROPERTY(BlueprintReadOnly) float LastThreeAverage = 0.f;
+    UPROPERTY(BlueprintReadOnly) float CurrentCash = 0.f;
+    UPROPERTY(BlueprintReadOnly) float CurrentPortfolioValue = 0.f;
+    UPROPERTY(BlueprintReadOnly) float CurrentNetWorth = 0.f;
+    UPROPERTY(BlueprintReadOnly) FString CumulativeGrade = TEXT("F");
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInvestoryEndlessLapCompleted, FInvestoryEndlessLapReport, Report);
 
 /**
@@ -96,6 +112,22 @@ public:
     UFUNCTION(BlueprintCallable, Category="Investory|Endless")
     FInvestoryEndlessLapReport CompleteBoardLap(int32 CompletedLaps, float PortfolioMarketValue);
 
+    /** Called when player presses "Retire" on the per-lap report. Never triggers at lap 4 automatically. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Endless")
+    bool TryRetireAfterLap(FInvestoryEndlessFinalReport& OutReport);
+
+    UFUNCTION(BlueprintPure, Category="Investory|Endless")
+    FInvestoryEndlessFinalReport GetCumulativeReport() const;
+
+    UFUNCTION(BlueprintPure, Category="Investory|Endless")
+    bool IsRetired() const { return bRetired; }
+
+    UFUNCTION(BlueprintPure, Category="Investory|Endless")
+    bool IsAtLapBoundary() const { return bAtLapBoundary; }
+
+    /** Called when the next successful dice roll begins. */
+    void MarkContinuingAfterLap() { bAtLapBoundary = false; }
+
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
     int32 GetLastCompletedLap() const { return LastCompletedLap; }
 
@@ -139,6 +171,10 @@ public:
     bool ExportLapReportsCsv(FString& OutPath) const;
 
 private:
+    friend class AInvestoryCharacterBase; // Explicit run SaveGame snapshot/restore.
+
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bRetired = false;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bAtLapBoundary = false;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 LastCompletedLap = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 CurrentMilestoneTier = 1;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestonesCleared = 0;

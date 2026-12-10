@@ -278,6 +278,8 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    friend class AInvestoryCharacterBase; // Explicit run SaveGame snapshot/restore.
+
     UPROPERTY() TArray<FName> ActiveQuestionRows;
     UPROPERTY() int32 CurrentExamIndex = 0;
     UPROPERTY() int32 CurrentExamKnowledge = 0;

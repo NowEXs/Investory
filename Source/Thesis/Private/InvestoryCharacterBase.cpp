@@ -5,6 +5,10 @@
 #include "InvestoryEvaluationComponent.h"
 #include "InvestoryLearningComponent.h"
 #include "InvestoryEndlessComponent.h"
+#include "InvestoryAchievementComponent.h"
+#include "InvestoryRunSaveGame.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/Paths.h"
 
 #define LOCTEXT_NAMESPACE "InvestoryCharacterBase"
 
@@ -18,10 +22,17 @@ AInvestoryCharacterBase::AInvestoryCharacterBase()
     EvaluationComponent = CreateDefaultSubobject<UInvestoryEvaluationComponent>(TEXT("InvestoryEvaluation"));
     LearningComponent = CreateDefaultSubobject<UInvestoryLearningComponent>(TEXT("InvestoryLearning"));
     EndlessComponent = CreateDefaultSubobject<UInvestoryEndlessComponent>(TEXT("InvestoryEndless"));
+    AchievementComponent = CreateDefaultSubobject<UInvestoryAchievementComponent>(TEXT("InvestoryAchievements"));
 }
 
 FInvestoryGameplayTurnResult AInvestoryCharacterBase::StartGameplayTurn()
 {
+    if (EndlessComponent && EndlessComponent->IsRetired())
+    {
+        FInvestoryGameplayTurnResult Missing;
+        Missing.Message = LOCTEXT("AlreadyRetired", "การเล่นนี้สิ้นสุดแล้ว กรุณาเริ่มการเล่นใหม่");
+        return Missing;
+    }
     if (!TurnFlowComponent)
     {
         FInvestoryGameplayTurnResult Missing;
@@ -91,6 +102,12 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
 {
     OutResult = FInvestoryTurnResult();
     OutResult.RollNumber = RollCount + 1;
+    if (EndlessComponent && EndlessComponent->IsRetired())
+    {
+        OutResult.Message = LOCTEXT("RetiredCannotRoll", "จบการเล่นแล้ว ไม่สามารถทอยต่อได้");
+        return false;
+    }
+
 
     if (!StatusComponent || !InvestmentComponent)
     {
@@ -213,12 +230,19 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
         TurnFlowComponent->MarkResolvingBoard();
     }
 
+    if (EndlessComponent) EndlessComponent->MarkContinuingAfterLap();
     return true;
 }
 
 bool AInvestoryCharacterBase::TryRestInsteadOfRoll(FInvestoryRestResult& OutResult)
 {
     OutResult = FInvestoryRestResult();
+    if (EndlessComponent && EndlessComponent->IsRetired())
+    {
+        OutResult.Message = LOCTEXT("RetiredCannotRest", "จบการเล่นแล้ว ไม่สามารถพักในเทิร์นใหม่ได้");
+        return false;
+    }
+
 
     if (!StatusComponent)
     {
@@ -272,6 +296,7 @@ bool AInvestoryCharacterBase::TryRestInsteadOfRoll(FInvestoryRestResult& OutResu
             LOCTEXT("RestOpportunityCost", "การพักช่วยฟื้นความสุข แต่ต้องแลกกับเงินและโอกาสในการเดินเทิร์นนั้น"));
     }
 
+    if (EndlessComponent) EndlessComponent->MarkContinuingAfterLap();
     OutResult.bSuccess = true;
     OutResult.Message = FText::Format(
         LOCTEXT("RestSuccess", "พักสำเร็จ: เสียเงิน {0} บาท และฟื้นความสุข {1}"),
@@ -297,8 +322,17 @@ FInvestoryEndlessLapReport AInvestoryCharacterBase::CompleteEndlessBoardLap(int3
 {
     // InvestmentComponent uses the most recently registered market prices.
     const float PortfolioValue = InvestmentComponent ? InvestmentComponent->GetTotalPortfolioMarketValue() : 0.0f;
-    return bEndlessModeEnabled && EndlessComponent ? EndlessComponent->CompleteBoardLap(CompletedLaps, PortfolioValue)
-        : FInvestoryEndlessLapReport();
+    FInvestoryEndlessLapReport Report = bEndlessModeEnabled && EndlessComponent
+        ? EndlessComponent->CompleteBoardLap(CompletedLaps, PortfolioValue) : FInvestoryEndlessLapReport();
+    if (Report.bNewLap && AchievementComponent && EvaluationComponent)
+        AchievementComponent->EvaluateCompletedLap(Report, EvaluationComponent->GetProgress());
+    return Report;
+}
+
+bool AInvestoryCharacterBase::RetireAtCompletedLap(FInvestoryEndlessFinalReport& OutFinalReport)
+{
+    if (!bEndlessModeEnabled || !EndlessComponent || (TurnFlowComponent && TurnFlowComponent->IsTurnActive())) return false;
+    return EndlessComponent->TryRetireAfterLap(OutFinalReport);
 }
 
 void AInvestoryCharacterBase::ApplyBalancedEventOutcome(float MoneyDelta, int32 HappinessDelta, int32 KnowledgeDelta)
@@ -904,3 +938,201 @@ void AInvestoryCharacterBase::CalculateFluctuatedPrices(
 }
 
 #undef LOCTEXT_NAMESPACE
+
+// ---------------------------------------------------------------------------
+// Final v1: explicit, versioned local save of a RESOLVED completed-lap state.
+// Unreal Blueprint owns visual token positions and BP_GameState market prices;
+// callers must restore those using the outputs from LoadCurrentRun.
+// ---------------------------------------------------------------------------
+bool AInvestoryCharacterBase::SaveCurrentRun(int32 BoardIndex, FString Slot, FText& OutMessage)
+{
+    if (!StatusComponent || !InvestmentComponent || !TurnFlowComponent || !EvaluationComponent ||
+        !LearningComponent || !EndlessComponent)
+    {
+        OutMessage = FText::FromString(TEXT("Save failed: missing a required component."));
+        return false;
+    }
+    if (!EndlessComponent->IsAtLapBoundary() || EndlessComponent->GetLastCompletedLap() < 1 || TurnFlowComponent->IsTurnActive())
+    {
+        OutMessage = FText::FromString(TEXT("บันทึกได้หลังจบรอบและปิดกิจกรรมของเทิร์นแล้วเท่านั้น"));
+        return false;
+    }
+    if (BoardIndex < 0 || BoardIndex > 32)
+    {
+        OutMessage = FText::FromString(TEXT("Invalid board position; expected index 0..32."));
+        return false;
+    }
+    if (Slot.IsEmpty()) Slot = TEXT("Investory_Run_0");
+    Slot = FPaths::MakeValidFileName(Slot);
+    UInvestoryRunSaveGame* S = Cast<UInvestoryRunSaveGame>(UGameplayStatics::CreateSaveGameObject(UInvestoryRunSaveGame::StaticClass()));
+    if (!S) return false;
+    S->BoardIndex = BoardIndex;
+    S->RollCount = RollCount;
+    S->Money = StatusComponent->Money;
+    S->Happiness = StatusComponent->Happiness;
+    S->Knowledge = StatusComponent->Knowledge;
+    S->KnowledgeGainedThisLap = StatusComponent->KnowledgeGainedThisLap;
+    S->Positions = InvestmentComponent->Positions;
+    S->PendingOrders = InvestmentComponent->PendingOrders;
+    S->ReservedCash = InvestmentComponent->ReservedCash;
+    S->LastKnownPrices = InvestmentComponent->LastKnownPrices;
+    S->PriceAnchors = PriceAnchors;
+
+    S->TurnNumber = TurnFlowComponent->TurnNumber;
+    S->MovesSinceMarket = TurnFlowComponent->CompletedMovesSinceMarketOpening;
+
+    S->LastCompletedLap = EndlessComponent->LastCompletedLap;
+    S->MilestoneTier = EndlessComponent->CurrentMilestoneTier;
+    S->MilestonesCleared = EndlessComponent->MilestonesCleared;
+    S->bRecoveryPending = EndlessComponent->bRecoveryMissionPending;
+    S->FreeRestCredits = EndlessComponent->FreeRestCredits;
+    S->bHasLivingExpenseDiscount = EndlessComponent->bHasLivingExpenseDiscount;
+    S->RemainingSetbackRolls = EndlessComponent->RemainingSetbackRolls;
+    S->bRetired = EndlessComponent->bRetired;
+    S->PreviousNetWorth = EndlessComponent->PreviousNetWorth;
+    S->PreviousKnowledge = EndlessComponent->PreviousKnowledge;
+    S->PreviousOrdersExecuted = EndlessComponent->PreviousOrdersExecuted;
+    S->PreviousPortfolioViews = EndlessComponent->PreviousPortfolioViews;
+    S->PreviousUnpaidExpenses = EndlessComponent->PreviousUnpaidExpenses;
+    S->PreviousForcedBurnouts = EndlessComponent->PreviousForcedBurnouts;
+    S->PreviousScamAnswered = EndlessComponent->PreviousScamAnswered;
+    S->PreviousScamGood = EndlessComponent->PreviousScamGood;
+    S->PreviousScamBest = EndlessComponent->PreviousScamBest;
+    S->PreviousExamAnswered = EndlessComponent->PreviousExamAnswered;
+    S->PreviousExamPoints = EndlessComponent->PreviousExamPoints;
+    S->PreviousExamMaxPoints = EndlessComponent->PreviousExamMaxPoints;
+    S->LapHistory = EndlessComponent->LapHistory;
+
+    S->Progress = EvaluationComponent->Progress;
+    S->ExperienceLog = EvaluationComponent->ExperienceLog;
+    S->ScamLog = EvaluationComponent->ScamLog;
+    S->LearningExposureLog = EvaluationComponent->LearningExposureLog;
+    S->KnowledgeExamLog = EvaluationComponent->KnowledgeExamLog;
+    S->InvestmentLog = EvaluationComponent->InvestmentLog;
+    S->StatusHistory = EvaluationComponent->StatusHistory;
+    S->EvaluationSequenceCounter = EvaluationComponent->SequenceCounter;
+    S->LastNewsTurn = EvaluationComponent->LastNewsTurn;
+    S->bSessionStarted = EvaluationComponent->bSessionStarted;
+    S->PendingSubmissionCache = EvaluationComponent->PendingSubmissionCache;
+    for (const FName& Id : EvaluationComponent->ExposedConceptIds) S->ExposedConceptIds.Add(Id);
+
+    S->ExposedConcepts = LearningComponent->ExposedConcepts;
+    S->ActiveQuestionRows = LearningComponent->ActiveQuestionRows;
+    S->CurrentExamIndex = LearningComponent->CurrentExamIndex;
+    S->CurrentExamKnowledge = LearningComponent->CurrentExamKnowledge;
+    S->ExamCorrectAnswers = LearningComponent->ExamCorrectAnswers;
+    S->ExamPointsEarned = LearningComponent->ExamPointsEarned;
+    S->ExamMaxPoints = LearningComponent->ExamMaxPoints;
+    S->bExamActive = LearningComponent->bExamActive;
+    S->bExamFinished = LearningComponent->bExamFinished;
+    S->bExamRewardClaimed = LearningComponent->bExamRewardClaimed;
+    S->PendingForLearning = LearningComponent->PendingForLearning;
+
+    const bool bSaved = UGameplayStatics::SaveGameToSlot(S, Slot, 0);
+    OutMessage = FText::FromString(bSaved ? TEXT("บันทึกการเล่นเรียบร้อย") : TEXT("SaveGameToSlot failed"));
+    return bSaved;
+}
+
+bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
+    TArray<FName>& OutMarketIds, TArray<float>& OutMarketPrices, FText& OutMessage)
+{
+    OutBoardIndex = 0;
+    OutMarketIds.Reset();
+    OutMarketPrices.Reset();
+    if (!StatusComponent || !InvestmentComponent || !TurnFlowComponent || !EvaluationComponent ||
+        !LearningComponent || !EndlessComponent)
+    {
+        OutMessage = FText::FromString(TEXT("Load failed: missing required components."));
+        return false;
+    }
+    if (Slot.IsEmpty()) Slot = TEXT("Investory_Run_0");
+    Slot = FPaths::MakeValidFileName(Slot);
+    const UInvestoryRunSaveGame* S = Cast<UInvestoryRunSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
+    if (!S || S->Version != 2 || S->LastCompletedLap < 1 || S->BoardIndex < 0 || S->BoardIndex > 32)
+    {
+        OutMessage = FText::FromString(TEXT("ไม่พบไฟล์บันทึกที่รองรับหรือข้อมูลรอบไม่ถูกต้อง"));
+        return false;
+    }
+    if (TurnFlowComponent->IsTurnActive())
+    {
+        OutMessage = FText::FromString(TEXT("Load is only allowed while no turn is active."));
+        return false;
+    }
+
+    // No gameplay rules are called while restoring: money, trades and milestones must not replay.
+    StatusComponent->InitializeStatus(S->Money, S->Happiness, S->Knowledge);
+    StatusComponent->KnowledgeGainedThisLap = S->KnowledgeGainedThisLap;
+    InvestmentComponent->Positions = S->Positions;
+    InvestmentComponent->PendingOrders = S->PendingOrders;
+    InvestmentComponent->ReservedCash = S->ReservedCash;
+    InvestmentComponent->LastKnownPrices = S->LastKnownPrices;
+    PriceAnchors = S->PriceAnchors;
+    RollCount = S->RollCount;
+
+    TurnFlowComponent->TurnNumber = S->TurnNumber;
+    TurnFlowComponent->CompletedMovesSinceMarketOpening = S->MovesSinceMarket;
+    TurnFlowComponent->Phase = EInvestoryTurnPhase::Finished;
+    TurnFlowComponent->bTurnActive = false;
+    TurnFlowComponent->MarketActionsRemaining = 0;
+    TurnFlowComponent->bMarketOpeningEventCheckedThisTurn = false;
+    TurnFlowComponent->bMarketOpeningEventShown = false;
+    TurnFlowComponent->bMarketOpeningEventInvestmentTile = false;
+
+    EndlessComponent->LastCompletedLap = S->LastCompletedLap;
+    EndlessComponent->CurrentMilestoneTier = S->MilestoneTier;
+    EndlessComponent->MilestonesCleared = S->MilestonesCleared;
+    EndlessComponent->bRecoveryMissionPending = S->bRecoveryPending;
+    EndlessComponent->FreeRestCredits = S->FreeRestCredits;
+    EndlessComponent->bHasLivingExpenseDiscount = S->bHasLivingExpenseDiscount;
+    EndlessComponent->RemainingSetbackRolls = S->RemainingSetbackRolls;
+    EndlessComponent->bRetired = S->bRetired;
+    EndlessComponent->bAtLapBoundary = true;
+    EndlessComponent->PreviousNetWorth = S->PreviousNetWorth;
+    EndlessComponent->PreviousKnowledge = S->PreviousKnowledge;
+    EndlessComponent->PreviousOrdersExecuted = S->PreviousOrdersExecuted;
+    EndlessComponent->PreviousPortfolioViews = S->PreviousPortfolioViews;
+    EndlessComponent->PreviousUnpaidExpenses = S->PreviousUnpaidExpenses;
+    EndlessComponent->PreviousForcedBurnouts = S->PreviousForcedBurnouts;
+    EndlessComponent->PreviousScamAnswered = S->PreviousScamAnswered;
+    EndlessComponent->PreviousScamGood = S->PreviousScamGood;
+    EndlessComponent->PreviousScamBest = S->PreviousScamBest;
+    EndlessComponent->PreviousExamAnswered = S->PreviousExamAnswered;
+    EndlessComponent->PreviousExamPoints = S->PreviousExamPoints;
+    EndlessComponent->PreviousExamMaxPoints = S->PreviousExamMaxPoints;
+    EndlessComponent->LapHistory = S->LapHistory;
+
+    EvaluationComponent->Progress = S->Progress;
+    EvaluationComponent->ExperienceLog = S->ExperienceLog;
+    EvaluationComponent->ScamLog = S->ScamLog;
+    EvaluationComponent->LearningExposureLog = S->LearningExposureLog;
+    EvaluationComponent->KnowledgeExamLog = S->KnowledgeExamLog;
+    EvaluationComponent->InvestmentLog = S->InvestmentLog;
+    EvaluationComponent->StatusHistory = S->StatusHistory;
+    EvaluationComponent->SequenceCounter = S->EvaluationSequenceCounter;
+    EvaluationComponent->LastNewsTurn = S->LastNewsTurn;
+    EvaluationComponent->bSessionStarted = S->bSessionStarted;
+    EvaluationComponent->PendingSubmissionCache = S->PendingSubmissionCache;
+    EvaluationComponent->ExposedConceptIds.Reset();
+    for (const FName& Id : S->ExposedConceptIds) EvaluationComponent->ExposedConceptIds.Add(Id);
+
+    LearningComponent->ExposedConcepts = S->ExposedConcepts;
+    LearningComponent->ActiveQuestionRows = S->ActiveQuestionRows;
+    LearningComponent->CurrentExamIndex = S->CurrentExamIndex;
+    LearningComponent->CurrentExamKnowledge = S->CurrentExamKnowledge;
+    LearningComponent->ExamCorrectAnswers = S->ExamCorrectAnswers;
+    LearningComponent->ExamPointsEarned = S->ExamPointsEarned;
+    LearningComponent->ExamMaxPoints = S->ExamMaxPoints;
+    LearningComponent->bExamActive = S->bExamActive;
+    LearningComponent->bExamFinished = S->bExamFinished;
+    LearningComponent->bExamRewardClaimed = S->bExamRewardClaimed;
+    LearningComponent->PendingForLearning = S->PendingForLearning;
+    OutBoardIndex = S->BoardIndex;
+    for (const TPair<FName,float>& P : S->LastKnownPrices)
+    {
+        OutMarketIds.Add(P.Key);
+        OutMarketPrices.Add(P.Value);
+    }
+    if (AchievementComponent) AchievementComponent->LoadPermanentAchievements();
+    OutMessage = FText::FromString(TEXT("กู้คืนข้อมูล C++ สำเร็จ: ต้องอัปเดตตำแหน่งตัวละครและราคาใน BP_GameState จาก OutBoardIndex และ OutMarketPrices ด้วย"));
+    return true;
+}

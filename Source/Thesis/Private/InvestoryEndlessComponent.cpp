@@ -1,6 +1,7 @@
 #include "InvestoryEndlessComponent.h"
 #include "InvestoryStatusComponent.h"
 #include "InvestoryEvaluationComponent.h"
+#include "InvestoryInvestmentComponent.h"
 #include "InvestoryTurnFlowComponent.h"
 #include "GameFramework/Actor.h"
 #include "Misc/FileHelper.h"
@@ -17,6 +18,8 @@ UInvestoryEndlessComponent::UInvestoryEndlessComponent()
 void UInvestoryEndlessComponent::ResetEndlessRun()
 {
     LastCompletedLap = 0;
+    bRetired = false;
+    bAtLapBoundary = false;
     CurrentMilestoneTier = 1;
     MilestonesCleared = 0;
     bRecoveryMissionPending = false;
@@ -130,7 +133,7 @@ FString UInvestoryEndlessComponent::GradeForScore(float Score) const
 FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 CompletedLaps, float PortfolioMarketValue)
 {
     FInvestoryEndlessLapReport Report;
-    if (CompletedLaps <= LastCompletedLap || CompletedLaps <= 0)
+    if (bRetired || CompletedLaps <= LastCompletedLap || CompletedLaps <= 0)
     {
         return Report; // Duplicate BP callbacks never give free salary or multiple rewards.
     }
@@ -292,6 +295,7 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     }
 
     LastCompletedLap = CompletedLaps;
+    bAtLapBoundary = true;
     PreviousNetWorth = NetWorth;
     PreviousKnowledge = Status->Knowledge;
     PreviousOrdersExecuted = P.OrdersExecuted;
@@ -314,6 +318,43 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     }
     OnEndlessLapCompleted.Broadcast(Report);
     return Report;
+}
+
+FInvestoryEndlessFinalReport UInvestoryEndlessComponent::GetCumulativeReport() const
+{
+    FInvestoryEndlessFinalReport R;
+    R.TotalLaps = LastCompletedLap;
+    R.MilestonesCleared = MilestonesCleared;
+    R.CumulativeGrade = TEXT("F");
+    float Sum = 0.f;
+    for (const FInvestoryEndlessLapReport& Lap : LapHistory)
+    {
+        Sum += Lap.RoundScore;
+        R.BestScore = FMath::Max(R.BestScore, Lap.RoundScore);
+    }
+    if (!LapHistory.IsEmpty())
+    {
+        R.AverageScore = Sum / LapHistory.Num();
+        R.LastThreeAverage = LapHistory.Last().RollingThreeRoundScore;
+        R.CumulativeGrade = GradeForScore(R.AverageScore);
+    }
+    if (const AActor* Owner = GetOwner())
+    {
+        if (const UInvestoryStatusComponent* Status = Owner->FindComponentByClass<UInvestoryStatusComponent>())
+            R.CurrentCash = FMath::Max(0.f, Status->Money);
+        if (const UInvestoryInvestmentComponent* Inv = Owner->FindComponentByClass<UInvestoryInvestmentComponent>())
+            R.CurrentPortfolioValue = Inv->GetTotalPortfolioMarketValue();
+    }
+    R.CurrentNetWorth = R.CurrentCash + R.CurrentPortfolioValue;
+    return R;
+}
+
+bool UInvestoryEndlessComponent::TryRetireAfterLap(FInvestoryEndlessFinalReport& OutReport)
+{
+    OutReport = GetCumulativeReport();
+    if (bRetired || !bAtLapBoundary || LastCompletedLap <= 0) return false;
+    bRetired = true;
+    return true;
 }
 
 float UInvestoryEndlessComponent::ConsumeLivingExpenseDiscount()

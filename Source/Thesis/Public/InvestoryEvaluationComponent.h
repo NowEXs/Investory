@@ -459,6 +459,8 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    friend class AInvestoryCharacterBase; // Explicit run SaveGame snapshot/restore.
+
     int32 SequenceCounter = 0;
     int32 LastNewsTurn = INDEX_NONE;
     bool bSessionStarted = false;

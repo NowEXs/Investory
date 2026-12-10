@@ -337,6 +337,8 @@ public:
     FInvestoryExecutionResult AdvanceOrderWithCash(FName StockId, float CurrentPrice, float CurrentCash);
 
 private:
+    friend class AInvestoryCharacterBase; // Explicit run SaveGame snapshot/restore.
+
     UPROPERTY()
     TMap<FName, FInvestoryStockPosition> Positions;
 

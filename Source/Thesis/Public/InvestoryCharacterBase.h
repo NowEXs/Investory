@@ -10,6 +10,7 @@
 
 class UInvestoryStatusComponent;
 class UInvestoryInvestmentComponent;
+class UInvestoryAchievementComponent;
 
 USTRUCT(BlueprintType)
 struct FInvestoryTurnResult
@@ -94,6 +95,22 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investory|Components")
     TObjectPtr<UInvestoryEndlessComponent> EndlessComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investory|Components")
+    TObjectPtr<UInvestoryAchievementComponent> AchievementComponent;
+
+    /** Only call after EndTurn at a completed lap boundary; BoardIndex is read from the board Blueprint. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Save")
+    bool SaveCurrentRun(int32 BoardIndex, FString Slot, FText& OutMessage);
+
+    /** Restores C++ game state. Blueprint must set token position and BP_GameState stock prices from outputs. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Save")
+    bool LoadCurrentRun(FString Slot, int32& OutBoardIndex, TArray<FName>& OutMarketIds, TArray<float>& OutMarketPrices, FText& OutMessage);
+
+    /** Only callable from the lap report, when the player elects to finish. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Endless")
+    bool RetireAtCompletedLap(FInvestoryEndlessFinalReport& OutFinalReport);
+
 
     /** Enables new progression rules. The existing BP four-lap ending must also be removed. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless")

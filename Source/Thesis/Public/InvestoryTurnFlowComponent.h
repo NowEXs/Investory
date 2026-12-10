@@ -144,6 +144,8 @@ public:
     EInvestoryTurnPhase GetTurnPhase() const { return Phase; }
 
 private:
+    friend class AInvestoryCharacterBase; // Explicit run SaveGame snapshot/restore.
+
     UPROPERTY(VisibleAnywhere, Category="Investory|Turn Flow")
     int32 TurnNumber = 0;
 
