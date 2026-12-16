@@ -26,16 +26,32 @@ void UInvestoryEndlessComponent::ResetEndlessRun()
     FreeRestCredits = 0;
     bHasLivingExpenseDiscount = false;
     RemainingSetbackRolls = 0;
+    PreviousLivingExpensesPaid = 0;
+    PreviousAnalysisAttempts = 0;
+    PreviousAnalysisCorrect = 0;
+    ConsecutiveMilestoneFailures = 0;
+    FreeRestExpiryLap = 0;
+    LivingDiscountExpiryLap = 0;
+    bHasDeepNewsAnalysisUnlock = false;
+    LiquidityGoodLaps = 0;
+    bLiquidityPaidAtLeastOnce = false;
+    AnalysisPracticeAnswers.Reset();
+    AnalysisPracticeHistory.Reset();
+    AnalysisPracticeCorrect = 0;
+    MilestoneStartAnalysisAttempts = 0;
+    MilestoneStartAnalysisCorrect = 0;
     LapHistory.Reset();
 
     const AActor* Owner = GetOwner();
     const UInvestoryStatusComponent* Status = Owner ? Owner->FindComponentByClass<UInvestoryStatusComponent>() : nullptr;
     const UInvestoryEvaluationComponent* Eval = Owner ? Owner->FindComponentByClass<UInvestoryEvaluationComponent>() : nullptr;
     PreviousKnowledge = Status ? Status->Knowledge : 10;
+    MilestoneStartKnowledge = PreviousKnowledge;
     PreviousNetWorth = Status ? Status->Money : 20000.0f;
     PreviousOrdersExecuted = Eval ? Eval->GetProgress().OrdersExecuted : 0;
     PreviousPortfolioViews = Eval ? Eval->GetProgress().PortfolioViews : 0;
     PreviousUnpaidExpenses = Eval ? Eval->GetProgress().LivingExpenseUnpaidCount : 0;
+    PreviousLivingExpensesPaid = Eval ? Eval->GetProgress().LivingExpensePaidCount : 0;
     PreviousForcedBurnouts = Eval ? Eval->GetProgress().ForceThroughBurnoutCount : 0;
     PreviousScamAnswered = Eval ? Eval->GetProgress().ScamAnswered : 0;
     PreviousScamGood = Eval ? Eval->GetProgress().ScamGood : 0;
@@ -43,47 +59,126 @@ void UInvestoryEndlessComponent::ResetEndlessRun()
     PreviousExamAnswered = Eval ? Eval->GetProgress().FinalExamAnswered : 0;
     PreviousExamPoints = Eval ? Eval->GetProgress().FinalExamPointsEarned : 0.0f;
     PreviousExamMaxPoints = Eval ? Eval->GetProgress().FinalExamMaxPoints : 0.0f;
+    MilestoneStartPortfolioViews = Eval ? Eval->GetProgress().PortfolioViews : 0;
+    MilestoneStartBuyExecuted = 0;
+    MilestoneStartSellExecuted = 0;
+    if (Eval)
+    {
+        for (const FInvestoryInvestmentRecord& Trade : Eval->GetInvestmentRecords())
+        {
+            if (!Trade.bSuccess) continue;
+            if (Trade.Side == EInvestoryOrderSide::Buy) ++MilestoneStartBuyExecuted;
+            else if (Trade.Side == EInvestoryOrderSide::Sell) ++MilestoneStartSellExecuted;
+        }
+    }
 }
 
 void UInvestoryEndlessComponent::GetMilestone(int32 Tier, FName& OutId, FText& OutTitle, FText& OutObjective) const
 {
-    if (bRecoveryMissionPending)
-    {
-        OutId = TEXT("Recovery");
-        OutTitle = LOCTEXT("MRecovery", "ภารกิจฟื้นฟูความสุข");
-        OutObjective = LOCTEXT("DRecovery", "ฟื้นความสุขให้ได้อย่างน้อย 40 เพื่อกลับไปทำภารกิจหลัก");
-        return;
-    }
-    // Tier advances only on success, not simply by completing a lap.
-    // After clearing tier 8 it cycles through tiers 5-8 without unbounded escalation.
-    const int32 Stage = FMath::Clamp(Tier, 1, 8);
-    switch (Stage)
+    // Eight one-time ladder levels, followed by an endless rotating challenge pool.
+    // Each tier only advances when it passes. There are NO fail penalties.
+    switch (Tier)
     {
     case 1:
-        OutId = TEXT("Foundation"); OutTitle = LOCTEXT("M1", "วางรากฐานการเงิน");
-        OutObjective = LOCTEXT("D1", "ทรัพย์สินรวมอย่างน้อย 18,000 บาท และไม่ค้างค่าครองชีพในรอบนี้"); break;
+        OutId = TEXT("Foundation"); OutTitle = LOCTEXT("M1", "เริ่มต้นอย่างมั่นคง");
+        OutObjective = LOCTEXT("D1", "มีเงินสดอย่างน้อย 17,000 บาท และไม่ค้างค่าครองชีพในรอบนี้"); return;
     case 2:
-        OutId = TEXT("Wellbeing"); OutTitle = LOCTEXT("M2", "รักษาสมดุลชีวิต");
-        OutObjective = LOCTEXT("D2", "ความสุขอย่างน้อย 40 และไม่ฝืนเล่นขณะ Burnout ในรอบนี้"); break;
+        OutId = TEXT("Wellbeing"); OutTitle = LOCTEXT("M2", "ชีวิตที่สมดุล");
+        OutObjective = LOCTEXT("D2", "Happiness อย่างน้อย 40 และไม่ฝืนเล่นขณะ Burnout ในรอบนี้"); return;
     case 3:
-        OutId = TEXT("Learning"); OutTitle = LOCTEXT("M3", "พัฒนาความรู้");
-        OutObjective = LOCTEXT("D3", "เพิ่มความรู้อย่างน้อย 3 คะแนนในรอบนี้"); break;
+        OutId = TEXT("Learning"); OutTitle = LOCTEXT("M3", "สะสมความรู้");
+        OutObjective = LOCTEXT("D3", "Knowledge เพิ่มสุทธิ 5 คะแนนจากเริ่มภารกิจ หรือถ้า Knowledge 95 ขึ้นไปให้ผ่านกิจกรรมเรียนรู้ที่สำเร็จ"); return;
     case 4:
-        OutId = TEXT("FirstTrade"); OutTitle = LOCTEXT("M4", "ลงทุนอย่างมีเงินสำรอง");
-        OutObjective = LOCTEXT("D4", "ซื้อหรือขายหุ้นสำเร็จอย่างน้อย 1 ครั้ง และมีเงินสด 3,000 บาทขึ้นไป"); break;
+        OutId = TEXT("FirstTrade"); OutTitle = LOCTEXT("M4", "ก้าวแรกของนักลงทุน");
+        OutObjective = LOCTEXT("D4", "ซื้อหุ้นสำเร็จหลังเริ่ม Milestone และมีเงินสดอย่างน้อย 4,000 บาท"); return;
     case 5:
-        OutId = TEXT("Liquidity"); OutTitle = LOCTEXT("M5", "รักษาสภาพคล่อง");
-        OutObjective = LOCTEXT("D5", "มีเงินสด 5,000 บาทขึ้นไปและชำระค่าครองชีพได้ครบในรอบนี้"); break;
+        OutId = TEXT("Liquidity"); OutTitle = LOCTEXT("M5", "ผู้รักษาสภาพคล่อง");
+        OutObjective = LOCTEXT("D5", "เงินสดอย่างน้อย 5,000 บาท ไม่ค้างค่าครองชีพ 2 รอบติด และชำระบิลอย่างน้อย 1 ครั้ง"); return;
     case 6:
-        OutId = TEXT("MarketPractice"); OutTitle = LOCTEXT("M6", "ฝึกติดตามการลงทุน");
-        OutObjective = LOCTEXT("D6", "ซื้อขายสำเร็จหรือเปิดดูพอร์ตอย่างน้อยหนึ่งครั้งในรอบนี้"); break;
+        OutId = TEXT("AnalysisPractice"); OutTitle = LOCTEXT("M6", "นักวิเคราะห์ความเสี่ยง");
+        OutObjective = LOCTEXT("D6", "ทำแบบฝึกวิเคราะห์ต่างข้อกันอย่างน้อย 3 ข้อ และตอบถูกไม่ต่ำกว่า 2 ใน 3"); return;
     case 7:
-        OutId = TEXT("Resilience"); OutTitle = LOCTEXT("M7", "รับมือความกดดัน");
-        OutObjective = LOCTEXT("D7", "ความสุขอย่างน้อย 45 และไม่ฝืนเล่นขณะ Burnout ในรอบนี้"); break;
-    default:
-        OutId = TEXT("BalancedLife"); OutTitle = LOCTEXT("M8", "วางแผนชีวิตอย่างสมดุล");
-        OutObjective = LOCTEXT("D8", "มีเงินสด 5,000 บาท ความสุข 45 และความรู้ 15 คะแนนขึ้นไป"); break;
+        OutId = TEXT("InvestUnderstand"); OutTitle = LOCTEXT("M7", "ลงทุนอย่างเข้าใจ");
+        OutObjective = LOCTEXT("D7", "ซื้อและขายหุ้นสำเร็จอย่างละ 1 ครั้ง และเปิดดูพอร์ต หลังเริ่ม Milestone นี้"); return;
+    case 8:
+        OutId = TEXT("BalancedLife"); OutTitle = LOCTEXT("M8", "นักวางแผนชีวิต");
+        OutObjective = LOCTEXT("D8", "ทำคะแนนรวมอย่างน้อย 70 ได้ 2 ครั้งใน 3 รอบล่าสุด"); return;
+    default: break;
     }
+
+    switch ((FMath::Max(9, Tier) - 9) % 4)
+    {
+    case 0:
+        OutId = TEXT("ChallengeLiquidity"); OutTitle = LOCTEXT("C1", "Challenge: สำรองเงิน");
+        OutObjective = LOCTEXT("CD1", "จบรอบด้วยเงินสดอย่างน้อย 5,000 บาท โดยไม่ค้างค่าครองชีพ"); break;
+    case 1:
+        OutId = TEXT("ChallengeWellbeing"); OutTitle = LOCTEXT("C2", "Challenge: สุขภาวะ");
+        OutObjective = LOCTEXT("CD2", "จบรอบด้วย Happiness อย่างน้อย 45 โดยไม่ฝืน Burnout"); break;
+    case 2:
+        OutId = TEXT("ChallengeKnowledge"); OutTitle = LOCTEXT("C3", "Challenge: เรียนรู้ต่อเนื่อง");
+        OutObjective = LOCTEXT("CD3", "เพิ่ม Knowledge อย่างน้อย 1 คะแนน หรือทำแบบฝึกวิเคราะห์ถูก 1 ข้อในรอบนี้"); break;
+    default:
+        OutId = TEXT("ChallengeInvest"); OutTitle = LOCTEXT("C4", "Challenge: ทบทวนพอร์ต");
+        OutObjective = LOCTEXT("CD4", "เปิดดูพอร์ตหรือทำรายการหุ้นสำเร็จอย่างน้อย 1 ครั้งในรอบนี้"); break;
+    }
+}
+
+bool UInvestoryEndlessComponent::SubmitAnalysisPracticeAnswer(UDataTable* QuestionTable,
+    FName QuestionId, int32 SelectedOption, bool& bOutCorrect, FText& OutExplanation)
+{
+    bOutCorrect = false;
+    OutExplanation = FText::GetEmpty();
+    if ((GetOwner() && !GetOwner()->HasAuthority()) ||
+        !QuestionTable || QuestionId.IsNone() || bRetired ||
+        SelectedOption < 1 || SelectedOption > 4)
+        return false;
+
+    const FInvestoryAnalysisPracticeRow* Row = QuestionTable->FindRow<FInvestoryAnalysisPracticeRow>(
+        QuestionId, TEXT("INVESTORY Analysis Practice"));
+    if (!Row || Row->CorrectOption < 1 || Row->CorrectOption > 4) return false;
+
+    bOutCorrect = SelectedOption == Row->CorrectOption;
+    OutExplanation = Row->Explanation;
+    bool* PriorAnswer = AnalysisPracticeAnswers.Find(QuestionId);
+    if (PriorAnswer)
+    {
+        // Revisit an incorrect answer after reading its feedback. Never farm extra credit.
+        if (*PriorAnswer || !bOutCorrect) return false;
+        *PriorAnswer = true;
+    }
+    else
+    {
+        AnalysisPracticeAnswers.Add(QuestionId, bOutCorrect);
+    }
+    FInvestoryAnalysisPracticeRecord Record;
+    Record.QuestionId = QuestionId;
+    Record.bCorrect = bOutCorrect;
+    Record.bCorrection = PriorAnswer != nullptr;
+    Record.LapAtAnswer = LastCompletedLap;
+    AnalysisPracticeHistory.Add(Record);
+    if (bOutCorrect) ++AnalysisPracticeCorrect;
+    return true;
+}
+
+FText UInvestoryEndlessComponent::GetRecoveryGuidance() const
+{
+    if (!bRecoveryMissionPending) return FText::GetEmpty();
+    return LOCTEXT("RecoveryGuide", "ยังไม่ผ่านเป้าหมายเดิม ไม่มีการหักเงินหรือความสุขเพิ่ม ลองกันเงินสด พักผ่อน หรือฝึกวิเคราะห์ในหน้า Knowledge & Learning แล้วลองอีกครั้ง");
+}
+
+void UInvestoryEndlessComponent::MarkContinuingAfterLap()
+{
+    if (LastCompletedLap >= FreeRestExpiryLap && FreeRestExpiryLap > 0)
+    {
+        FreeRestCredits = 0;
+        FreeRestExpiryLap = 0;
+    }
+    if (LastCompletedLap >= LivingDiscountExpiryLap && LivingDiscountExpiryLap > 0)
+    {
+        bHasLivingExpenseDiscount = false;
+        LivingDiscountExpiryLap = 0;
+    }
+    bAtLapBoundary = false;
 }
 
 FText UInvestoryEndlessComponent::GetNextMilestoneDescription() const
@@ -162,6 +257,16 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     const int32 NewScamAnswers = FMath::Max(0, P.ScamAnswered - PreviousScamAnswered);
     const int32 NewScamGood = FMath::Max(0, P.ScamGood - PreviousScamGood);
     const int32 NewScamBest = FMath::Max(0, P.ScamBest - PreviousScamBest);
+    const int32 NewPaid = FMath::Max(0, P.LivingExpensePaidCount - PreviousLivingExpensesPaid);
+    int32 TotalBuyExecuted = 0;
+    int32 TotalSellExecuted = 0;
+    for (const FInvestoryInvestmentRecord& Trade : Eval->GetInvestmentRecords())
+    {
+        if (!Trade.bSuccess) continue;
+        if (Trade.Side == EInvestoryOrderSide::Buy) ++TotalBuyExecuted;
+        else if (Trade.Side == EInvestoryOrderSide::Sell) ++TotalSellExecuted;
+    }
+    const int32 NewAnalysisCorrect = FMath::Max(0, AnalysisPracticeCorrect - PreviousAnalysisCorrect);
     const int32 NewExamAnswers = FMath::Max(0, P.FinalExamAnswered - PreviousExamAnswered);
     const float NewExamEarned = FMath::Max(0.0f, P.FinalExamPointsEarned - PreviousExamPoints);
     const float NewExamMax = FMath::Max(0.0f, P.FinalExamMaxPoints - PreviousExamMaxPoints);
@@ -172,6 +277,8 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     Report.bNewLap = true;
     Report.CompletedLap = CompletedLaps;
     Report.MilestoneTier = CurrentMilestoneTier;
+    Report.AnalysisAttemptsTotal = AnalysisPracticeAnswers.Num();
+    Report.AnalysisCorrectTotal = AnalysisPracticeCorrect;
     Report.CashBeforeIncome = Cash;
     Report.PortfolioValue = Portfolio;
     Report.NetWorth = NetWorth;
@@ -230,62 +337,99 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     Report.RollingThreeRoundScore = RollingTotal / static_cast<float>(RollingCount);
     Report.RoundGrade = GradeForScore(Report.RoundScore);
 
-    if (Report.MilestoneId == FName(TEXT("Foundation")))
-        Report.bMilestonePassed = NetWorth >= 18000.0f && NewUnpaid == 0;
-    else if (Report.MilestoneId == FName(TEXT("Wellbeing")))
+    if (Report.MilestoneId == TEXT("Foundation"))
+        Report.bMilestonePassed = Cash >= 17000.0f && NewUnpaid == 0;
+    else if (Report.MilestoneId == TEXT("Wellbeing"))
         Report.bMilestonePassed = Status->Happiness >= 40 && NewForced == 0;
-    else if (Report.MilestoneId == FName(TEXT("Learning")))
-        Report.bMilestonePassed = NewKnowledge >= 3 ||
-            (Status->Knowledge >= 70 && (NewScamBest > 0 || NewExamEarned > KINDA_SMALL_NUMBER));
-    else if (Report.MilestoneId == FName(TEXT("FirstTrade")))
-        Report.bMilestonePassed = NewTrades >= 1 && Cash >= 3000.0f;
-    else if (Report.MilestoneId == FName(TEXT("Liquidity")))
+    else if (Report.MilestoneId == TEXT("Learning"))
+        Report.bMilestonePassed = Status->Knowledge - MilestoneStartKnowledge >= 5 ||
+            (Status->Knowledge >= 95 && (NewScamBest > 0 || NewExamEarned > KINDA_SMALL_NUMBER || NewAnalysisCorrect > 0));
+    else if (Report.MilestoneId == TEXT("FirstTrade"))
+        Report.bMilestonePassed = TotalBuyExecuted > MilestoneStartBuyExecuted && Cash >= 4000.0f;
+    else if (Report.MilestoneId == TEXT("Liquidity"))
+    {
+        LiquidityGoodLaps = NewUnpaid == 0 ? LiquidityGoodLaps + 1 : 0;
+        if (NewUnpaid > 0) bLiquidityPaidAtLeastOnce = false;
+        else if (NewPaid > 0) bLiquidityPaidAtLeastOnce = true;
+        Report.bMilestonePassed = Cash >= 5000.0f && LiquidityGoodLaps >= 2 && bLiquidityPaidAtLeastOnce;
+    }
+    else if (Report.MilestoneId == TEXT("AnalysisPractice"))
+    {
+        // Earlier practice is valid learning, and corrected wrong answers can recover progress.
+        const int32 Attempts = AnalysisPracticeAnswers.Num();
+        const int32 Correct = AnalysisPracticeCorrect;
+        Report.bMilestonePassed = Attempts >= 3 && (Correct * 3 >= Attempts * 2);
+    }
+    else if (Report.MilestoneId == TEXT("InvestUnderstand"))
+        Report.bMilestonePassed = TotalBuyExecuted > MilestoneStartBuyExecuted &&
+            TotalSellExecuted > MilestoneStartSellExecuted && P.PortfolioViews > MilestoneStartPortfolioViews;
+    else if (Report.MilestoneId == TEXT("BalancedLife"))
+    {
+        int32 HighScores = Report.RoundScore >= 70.0f ? 1 : 0;
+        for (int32 Index = LapHistory.Num() - 1, Count = 0; Index >= 0 && Count < 2; --Index, ++Count)
+            if (LapHistory[Index].RoundScore >= 70.0f) ++HighScores;
+        Report.bMilestonePassed = HighScores >= 2;
+    }
+    else if (Report.MilestoneId == TEXT("ChallengeLiquidity"))
         Report.bMilestonePassed = Cash >= 5000.0f && NewUnpaid == 0;
-    else if (Report.MilestoneId == FName(TEXT("MarketPractice")))
-        Report.bMilestonePassed = NewTrades >= 1 || NewPortfolioViews >= 1;
-    else if (Report.MilestoneId == FName(TEXT("Resilience")))
+    else if (Report.MilestoneId == TEXT("ChallengeWellbeing"))
         Report.bMilestonePassed = Status->Happiness >= 45 && NewForced == 0;
-    else if (Report.MilestoneId == FName(TEXT("Recovery")))
-        Report.bMilestonePassed = Status->Happiness >= 40;
-    else
-        Report.bMilestonePassed = Cash >= 5000.0f && Status->Happiness >= 45 && Status->Knowledge >= 15;
+    else if (Report.MilestoneId == TEXT("ChallengeKnowledge"))
+        Report.bMilestonePassed = NewKnowledge >= 1 || NewAnalysisCorrect >= 1;
+    else if (Report.MilestoneId == TEXT("ChallengeInvest"))
+        Report.bMilestonePassed = NewTrades >= 1 || NewPortfolioViews >= 1;
 
+    // Never subtract money/happiness for missing an educational milestone.
+    RemainingSetbackRolls = 0;
     if (Report.bMilestonePassed)
     {
-        RemainingSetbackRolls = 0;
-        if (bRecoveryMissionPending)
+        ConsecutiveMilestoneFailures = 0;
+        bRecoveryMissionPending = false;
+        ++MilestonesCleared;
+        const int32 RewardTier = CurrentMilestoneTier;
+        ++CurrentMilestoneTier; // After 8, rotate the advanced challenge pool indefinitely.
+        MilestoneStartKnowledge = Status->Knowledge;
+        MilestoneStartBuyExecuted = TotalBuyExecuted;
+        MilestoneStartSellExecuted = TotalSellExecuted;
+        MilestoneStartPortfolioViews = P.PortfolioViews;
+        MilestoneStartAnalysisAttempts = AnalysisPracticeAnswers.Num();
+        MilestoneStartAnalysisCorrect = AnalysisPracticeCorrect;
+        LiquidityGoodLaps = 0;
+        bLiquidityPaidAtLeastOnce = false;
+
+        // Only available reward mechanisms are used. Max economic value: 200 THB.
+        if (RewardTier == 6)
         {
-            bRecoveryMissionPending = false; // Resume the previously blocked tier next lap.
+            bHasDeepNewsAnalysisUnlock = true;
+            Report.RewardId = TEXT("DeepNewsAnalysis");
+            Report.Consequence = LOCTEXT("DeepAnalysisReward", "ผ่าน Milestone: ปลดล็อกบทวิเคราะห์ข่าวเชิงลึก (ต้องเชื่อม UI)");
         }
-        else
+        else if (RewardTier == 2 || RewardTier == 3 || RewardTier == 8 || RewardTier % 2 == 0)
         {
-            ++MilestonesCleared;
-            CurrentMilestoneTier = CurrentMilestoneTier >= 8 ? 5 : CurrentMilestoneTier + 1;
-        }
-        if (CompletedLaps % 2 == 0)
-        {
-            FreeRestCredits = FMath::Min(1, FreeRestCredits + 1); // No hoarding across endless laps.
-            Report.Consequence = LOCTEXT("FreeRest", "สำเร็จ: รับสิทธิ์พักฟรี 1 ครั้ง (สะสมได้ไม่เกิน 1)");
+            FreeRestCredits = 1;
+            FreeRestExpiryLap = CompletedLaps + 2;
+            Report.RewardId = TEXT("FreeRest");
+            Report.Consequence = LOCTEXT("FreeRest", "ผ่าน Milestone: ได้คูปองพักฟรี 1 ครั้ง มีอายุ 2 รอบและไม่สะสมซ้อน");
         }
         else
         {
             bHasLivingExpenseDiscount = true;
-            Report.Consequence = FText::Format(LOCTEXT("LivingDiscount", "สำเร็จ: ลดค่าครองชีพครั้งถัดไป {0} บาท"),
-                FText::AsNumber(LivingExpenseDiscountAmount));
+            LivingDiscountExpiryLap = CompletedLaps + 2;
+            Report.RewardId = TEXT("LivingDiscount");
+            Report.Consequence = FText::Format(LOCTEXT("LivingDiscount", "ผ่าน Milestone: ลดค่าครองชีพครั้งถัดไป {0} บาท (ใช้ภายใน 2 รอบ)"),
+                FText::AsNumber(FMath::Min(200.0f, FMath::Max(0.0f, LivingExpenseDiscountAmount))));
         }
-    }
-    else if (bRecoveryMissionPending || Status->Happiness < MinimumHappinessForSetback)
-    {
-        RemainingSetbackRolls = 0;
-        bRecoveryMissionPending = true;
-        Report.bRecoverySuggested = true;
-        Report.Consequence = LOCTEXT("Recovery", "ไม่ผ่าน: รอบถัดไปเป็นภารกิจฟื้นฟูความสุข ไม่มีบทลงโทษซ้ำ");
     }
     else
     {
-        RemainingSetbackRolls = FMath::Max(0, SetbackRollCount); // Reset, never stack.
-        Report.Consequence = LOCTEXT("Setback", "ไม่ผ่าน: เสียความสุขเพิ่ม 1 ต่อการทอย 2 ครั้งถัดไป (ไม่สะสม)");
+        ++ConsecutiveMilestoneFailures;
+        bRecoveryMissionPending = ConsecutiveMilestoneFailures >= 2;
+        Report.bRecoverySuggested = bRecoveryMissionPending;
+        Report.Consequence = bRecoveryMissionPending
+            ? LOCTEXT("RecoveryHelp", "ยังไม่ผ่าน: ลองทำภารกิจเดิมอีกครั้ง พร้อมคำแนะนำฟื้นตัว ไม่มีบทลงโทษ")
+            : LOCTEXT("TryAgain", "ยังไม่ผ่าน: ลองเปลี่ยนแผนแล้วทำภารกิจเดิมอีกครั้ง ไม่มีบทลงโทษ");
     }
+    Report.MilestonesClearedTotal = MilestonesCleared;
 
     // Assess goal BEFORE salary, then give the recurring budget at the start of the next lap.
     Report.LapIncomeGranted = FMath::Max(0.0f, IncomePerCompletedLap);
@@ -301,6 +445,9 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     PreviousOrdersExecuted = P.OrdersExecuted;
     PreviousPortfolioViews = P.PortfolioViews;
     PreviousUnpaidExpenses = P.LivingExpenseUnpaidCount;
+    PreviousLivingExpensesPaid = P.LivingExpensePaidCount;
+    PreviousAnalysisAttempts = AnalysisPracticeAnswers.Num();
+    PreviousAnalysisCorrect = AnalysisPracticeCorrect;
     PreviousForcedBurnouts = P.ForceThroughBurnoutCount;
     PreviousScamAnswered = P.ScamAnswered;
     PreviousScamGood = P.ScamGood;
@@ -359,23 +506,26 @@ bool UInvestoryEndlessComponent::TryRetireAfterLap(FInvestoryEndlessFinalReport&
 
 float UInvestoryEndlessComponent::ConsumeLivingExpenseDiscount()
 {
-    if (!bHasLivingExpenseDiscount) return 0.0f;
+    if (!HasLivingExpenseDiscount()) return 0.0f;
     bHasLivingExpenseDiscount = false;
-    return FMath::Max(0.0f, LivingExpenseDiscountAmount);
+    LivingDiscountExpiryLap = 0;
+    return FMath::Min(200.0f, FMath::Max(0.0f, LivingExpenseDiscountAmount));
 }
 
 bool UInvestoryEndlessComponent::ConsumeFreeRestCredit()
 {
-    if (FreeRestCredits <= 0) return false;
+    if (GetFreeRestCredits() <= 0) return false;
     --FreeRestCredits;
+    FreeRestExpiryLap = 0;
     return true;
 }
 
 int32 UInvestoryEndlessComponent::ConsumeSetbackOnSuccessfulRoll(int32 CurrentHappiness)
 {
+    // Legacy Blueprint call is intentionally harmless under no-penalty Final rules.
     if (RemainingSetbackRolls <= 0) return 0;
-    --RemainingSetbackRolls;
-    return CurrentHappiness >= MinimumHappinessForSetback ? FMath::Max(0, ExtraHappinessPerSetbackRoll) : 0;
+    RemainingSetbackRolls = 0;
+    return 0;
 }
 
 bool UInvestoryEndlessComponent::ExportLapReportsCsv(FString& OutPath) const
@@ -390,18 +540,30 @@ bool UInvestoryEndlessComponent::ExportLapReportsCsv(FString& OutPath) const
     if (!IFileManager::Get().MakeDirectory(*Folder, true)) return false;
     OutPath = FPaths::Combine(Folder, TEXT("endless_laps.csv"));
 
-    FString Csv = TEXT("lap,tier,milestone,passed,recovery,cash_before_income,portfolio,net_worth,income,happiness,knowledge,knowledge_gained,trades,unpaid,scam_answers,exam_answers,financial_score,knowledge_score,wellbeing_score,investment_score,round_score,rolling_3_round_score,grade\n");
+    FString Csv = TEXT("lap,tier,milestone,passed,recovery,cash_before_income,portfolio,net_worth,income,happiness,knowledge,knowledge_gained,trades,unpaid,scam_answers,exam_answers,financial_score,knowledge_score,wellbeing_score,investment_score,round_score,rolling_3_round_score,grade,milestones_cleared_total,analysis_attempts_total,analysis_correct_total,reward_id\n");
     for (const FInvestoryEndlessLapReport& R : LapHistory)
     {
-        Csv += FString::Printf(TEXT("%d,%d,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%s\n"),
+        Csv += FString::Printf(TEXT("%d,%d,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%s,%d,%d,%d,%s\n"),
             R.CompletedLap, R.MilestoneTier, *R.MilestoneId.ToString(), R.bMilestonePassed ? 1 : 0, R.bRecoverySuggested ? 1 : 0,
             R.CashBeforeIncome, R.PortfolioValue, R.NetWorth, R.LapIncomeGranted, R.Happiness, R.Knowledge,
             R.KnowledgeGainedThisLap, R.OrdersExecutedThisLap, R.UnpaidExpensesThisLap,
             R.ScamAnswersThisLap, R.ExamAnswersThisLap,
             R.FinancialScore, R.KnowledgeScore, R.WellbeingScore, R.InvestmentScore,
-            R.RoundScore, R.RollingThreeRoundScore, *R.RoundGrade);
+            R.RoundScore, R.RollingThreeRoundScore, *R.RoundGrade,
+            R.MilestonesClearedTotal, R.AnalysisAttemptsTotal, R.AnalysisCorrectTotal, *R.RewardId.ToString());
     }
-    return FFileHelper::SaveStringToFile(Csv, *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    const bool bLapSaved = FFileHelper::SaveStringToFile(
+        Csv, *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    FString AnalysisCsv = TEXT("question_id,correct,correction,lap_at_answer\n");
+    for (const FInvestoryAnalysisPracticeRecord& A : AnalysisPracticeHistory)
+    {
+        AnalysisCsv += FString::Printf(TEXT("%s,%d,%d,%d\n"),
+            *A.QuestionId.ToString(), A.bCorrect ? 1 : 0, A.bCorrection ? 1 : 0, A.LapAtAnswer);
+    }
+    const bool bAnalysisSaved = FFileHelper::SaveStringToFile(
+        AnalysisCsv, *FPaths::Combine(Folder, TEXT("analysis_practice.csv")),
+        FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    return bLapSaved && bAnalysisSaved;
 }
 
 #undef LOCTEXT_NAMESPACE

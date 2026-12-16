@@ -9,6 +9,7 @@
 #include "InvestoryRunSaveGame.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
+#include "Misc/Guid.h"
 
 #define LOCTEXT_NAMESPACE "InvestoryCharacterBase"
 
@@ -134,16 +135,15 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
         return false;
     }
 
+    // Expire lap vouchers before charging any cost on the first roll of a later lap.
+    if (EndlessComponent) EndlessComponent->MarkContinuingAfterLap();
     ++RollCount;
     OutResult.RollNumber = RollCount;
     OutResult.bCanRoll = true;
     OutResult.bForcedThroughBurnout = bBurnout && bForceThroughBurnout;
 
     int32 HappinessCost = FMath::Max(0, HappinessCostPerRoll);
-    if (EndlessComponent)
-    {
-        HappinessCost += EndlessComponent->ConsumeSetbackOnSuccessfulRoll(StatusComponent->Happiness);
-    }
+    // Final v1: no extra happiness loss from a failed milestone.
     if (OutResult.bForcedThroughBurnout)
     {
         HappinessCost += FMath::Max(0, ExtraHappinessCostWhenForcingBurnout);
@@ -230,7 +230,6 @@ bool AInvestoryCharacterBase::TryStartRoll(bool bForceThroughBurnout, FInvestory
         TurnFlowComponent->MarkResolvingBoard();
     }
 
-    if (EndlessComponent) EndlessComponent->MarkContinuingAfterLap();
     return true;
 }
 
@@ -318,6 +317,37 @@ void AInvestoryCharacterBase::RestInsteadOfRoll()
     TryRestInsteadOfRoll(Ignored);
 }
 
+bool AInvestoryCharacterBase::SubmitAnalysisPracticeAnswer(UDataTable* QuestionTable, FName QuestionId,
+    int32 SelectedOption, bool& bOutCorrect, FText& OutExplanation)
+{
+    bOutCorrect = false;
+    OutExplanation = FText::GetEmpty();
+    return bEndlessModeEnabled && EndlessComponent &&
+        EndlessComponent->SubmitAnalysisPracticeAnswer(QuestionTable, QuestionId,
+            SelectedOption, bOutCorrect, OutExplanation);
+}
+
+FInvestoryEndlessLapReport AInvestoryCharacterBase::FinishResolvedTurn(bool bCompletedFullLap, int32 CompletedLaps)
+{
+    // BP calls this AFTER resolving the tile and any optional market UI.
+    // TryShowMarketOpeningEvent() may have ended a non-market turn already.
+    if (!TurnFlowComponent || TurnFlowComponent->GetTurnNumber() <= 0 || RollCount <= 0)
+        return FInvestoryEndlessLapReport();
+
+    if (TurnFlowComponent->IsTurnActive())
+    {
+        if (TurnFlowComponent->GetTurnPhase() == EInvestoryTurnPhase::ReadyToRoll)
+            return FInvestoryEndlessLapReport();
+        // UI must finish the market itself before invoking this function.
+        // Closing an unused market allowance means explicitly skipping those actions.
+        TurnFlowComponent->EndTurn();
+    }
+    // The turn may already be Finished by TryShowMarketOpeningEvent's no-market branch.
+    if (TurnFlowComponent->GetTurnPhase() != EInvestoryTurnPhase::Finished)
+        return FInvestoryEndlessLapReport();
+    return bCompletedFullLap ? CompleteEndlessBoardLap(CompletedLaps) : FInvestoryEndlessLapReport();
+}
+
 FInvestoryEndlessLapReport AInvestoryCharacterBase::CompleteEndlessBoardLap(int32 CompletedLaps)
 {
     // InvestmentComponent uses the most recently registered market prices.
@@ -400,6 +430,8 @@ void AInvestoryCharacterBase::BeginEvaluationSession(float InitialMoney, int32 I
 {
     bInvestmentReminderShownYear3 = false;
     bInvestmentReminderShownYear4 = false;
+    RollCount = 0;
+    if (TurnFlowComponent) TurnFlowComponent->ResetTurnFlow();
     if (StatusComponent)
     {
         StatusComponent->ResetKnowledgeGainForNewLap();
@@ -412,7 +444,11 @@ void AInvestoryCharacterBase::BeginEvaluationSession(float InitialMoney, int32 I
     }
     if (EvaluationComponent)
     {
-        EvaluationComponent->BeginSession(InitialMoney, InitialHappiness, InitialKnowledge, MoveTemp(SessionLabel));
+        // Session IDs must never be reused or achievement counters would be inflated or blocked.
+        SessionLabel.TrimStartAndEndInline();
+        const FString UniqueSessionId = (SessionLabel.IsEmpty() ? TEXT("Run") : SessionLabel) +
+            TEXT("_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+        EvaluationComponent->BeginSession(InitialMoney, InitialHappiness, InitialKnowledge, UniqueSessionId);
     }
     if (EndlessComponent)
     {
@@ -987,7 +1023,25 @@ bool AInvestoryCharacterBase::SaveCurrentRun(int32 BoardIndex, FString Slot, FTe
     S->bRecoveryPending = EndlessComponent->bRecoveryMissionPending;
     S->FreeRestCredits = EndlessComponent->FreeRestCredits;
     S->bHasLivingExpenseDiscount = EndlessComponent->bHasLivingExpenseDiscount;
-    S->RemainingSetbackRolls = EndlessComponent->RemainingSetbackRolls;
+    S->RemainingSetbackRolls = 0;
+    S->ConsecutiveMilestoneFailures = EndlessComponent->ConsecutiveMilestoneFailures;
+    S->FreeRestExpiryLap = EndlessComponent->FreeRestExpiryLap;
+    S->LivingDiscountExpiryLap = EndlessComponent->LivingDiscountExpiryLap;
+    S->bHasDeepNewsAnalysisUnlock = EndlessComponent->bHasDeepNewsAnalysisUnlock;
+    S->MilestoneStartKnowledge = EndlessComponent->MilestoneStartKnowledge;
+    S->MilestoneStartBuyExecuted = EndlessComponent->MilestoneStartBuyExecuted;
+    S->MilestoneStartSellExecuted = EndlessComponent->MilestoneStartSellExecuted;
+    S->MilestoneStartPortfolioViews = EndlessComponent->MilestoneStartPortfolioViews;
+    S->LiquidityGoodLaps = EndlessComponent->LiquidityGoodLaps;
+    S->bLiquidityPaidAtLeastOnce = EndlessComponent->bLiquidityPaidAtLeastOnce;
+    S->AnalysisPracticeAnswers = EndlessComponent->AnalysisPracticeAnswers;
+    S->AnalysisPracticeHistory = EndlessComponent->AnalysisPracticeHistory;
+    S->AnalysisPracticeCorrect = EndlessComponent->AnalysisPracticeCorrect;
+    S->MilestoneStartAnalysisAttempts = EndlessComponent->MilestoneStartAnalysisAttempts;
+    S->MilestoneStartAnalysisCorrect = EndlessComponent->MilestoneStartAnalysisCorrect;
+    S->PreviousLivingExpensesPaid = EndlessComponent->PreviousLivingExpensesPaid;
+    S->PreviousAnalysisAttempts = EndlessComponent->PreviousAnalysisAttempts;
+    S->PreviousAnalysisCorrect = EndlessComponent->PreviousAnalysisCorrect;
     S->bRetired = EndlessComponent->bRetired;
     S->PreviousNetWorth = EndlessComponent->PreviousNetWorth;
     S->PreviousKnowledge = EndlessComponent->PreviousKnowledge;
@@ -1048,7 +1102,7 @@ bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
     if (Slot.IsEmpty()) Slot = TEXT("Investory_Run_0");
     Slot = FPaths::MakeValidFileName(Slot);
     const UInvestoryRunSaveGame* S = Cast<UInvestoryRunSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
-    if (!S || S->Version != 2 || S->LastCompletedLap < 1 || S->BoardIndex < 0 || S->BoardIndex > 32)
+    if (!S || (S->Version != 2 && S->Version != 3) || S->LastCompletedLap < 1 || S->BoardIndex < 0 || S->BoardIndex > 32)
     {
         OutMessage = FText::FromString(TEXT("ไม่พบไฟล์บันทึกที่รองรับหรือข้อมูลรอบไม่ถูกต้อง"));
         return false;
@@ -1081,10 +1135,29 @@ bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
     EndlessComponent->LastCompletedLap = S->LastCompletedLap;
     EndlessComponent->CurrentMilestoneTier = S->MilestoneTier;
     EndlessComponent->MilestonesCleared = S->MilestonesCleared;
-    EndlessComponent->bRecoveryMissionPending = S->bRecoveryPending;
     EndlessComponent->FreeRestCredits = S->FreeRestCredits;
     EndlessComponent->bHasLivingExpenseDiscount = S->bHasLivingExpenseDiscount;
-    EndlessComponent->RemainingSetbackRolls = S->RemainingSetbackRolls;
+    // Never restore old milestone penalties from V2 saves.
+    EndlessComponent->RemainingSetbackRolls = 0;
+    EndlessComponent->ConsecutiveMilestoneFailures = S->Version >= 3 ? S->ConsecutiveMilestoneFailures : 0;
+    EndlessComponent->FreeRestExpiryLap = S->Version >= 3 ? S->FreeRestExpiryLap : S->LastCompletedLap + 2;
+    EndlessComponent->LivingDiscountExpiryLap = S->Version >= 3 ? S->LivingDiscountExpiryLap : S->LastCompletedLap + 2;
+    EndlessComponent->bHasDeepNewsAnalysisUnlock = S->Version >= 3 && S->bHasDeepNewsAnalysisUnlock;
+    EndlessComponent->MilestoneStartKnowledge = S->Version >= 3 ? S->MilestoneStartKnowledge : S->Knowledge;
+    EndlessComponent->MilestoneStartPortfolioViews = S->Version >= 3 ? S->MilestoneStartPortfolioViews : S->Progress.PortfolioViews;
+    EndlessComponent->MilestoneStartBuyExecuted = S->Version >= 3 ? S->MilestoneStartBuyExecuted : 0;
+    EndlessComponent->MilestoneStartSellExecuted = S->Version >= 3 ? S->MilestoneStartSellExecuted : 0;
+    EndlessComponent->LiquidityGoodLaps = S->Version >= 3 ? S->LiquidityGoodLaps : 0;
+    EndlessComponent->bLiquidityPaidAtLeastOnce = S->Version >= 3 && S->bLiquidityPaidAtLeastOnce;
+    EndlessComponent->AnalysisPracticeAnswers = S->Version >= 3 ? S->AnalysisPracticeAnswers : TMap<FName, bool>();
+    EndlessComponent->AnalysisPracticeHistory = S->Version >= 3 ? S->AnalysisPracticeHistory : TArray<FInvestoryAnalysisPracticeRecord>();
+    EndlessComponent->AnalysisPracticeCorrect = S->Version >= 3 ? S->AnalysisPracticeCorrect : 0;
+    EndlessComponent->MilestoneStartAnalysisAttempts = S->Version >= 3 ? S->MilestoneStartAnalysisAttempts : 0;
+    EndlessComponent->MilestoneStartAnalysisCorrect = S->Version >= 3 ? S->MilestoneStartAnalysisCorrect : 0;
+    EndlessComponent->PreviousLivingExpensesPaid = S->Version >= 3 ? S->PreviousLivingExpensesPaid : S->Progress.LivingExpensePaidCount;
+    EndlessComponent->PreviousAnalysisAttempts = S->Version >= 3 ? S->PreviousAnalysisAttempts : 0;
+    EndlessComponent->PreviousAnalysisCorrect = S->Version >= 3 ? S->PreviousAnalysisCorrect : 0;
+    EndlessComponent->bRecoveryMissionPending = S->Version >= 3 && S->bRecoveryPending;
     EndlessComponent->bRetired = S->bRetired;
     EndlessComponent->bAtLapBoundary = true;
     EndlessComponent->PreviousNetWorth = S->PreviousNetWorth;
@@ -1107,6 +1180,15 @@ bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
     EvaluationComponent->LearningExposureLog = S->LearningExposureLog;
     EvaluationComponent->KnowledgeExamLog = S->KnowledgeExamLog;
     EvaluationComponent->InvestmentLog = S->InvestmentLog;
+    if (S->Version == 2)
+    {
+        for (const FInvestoryInvestmentRecord& Trade : S->InvestmentLog)
+        {
+            if (!Trade.bSuccess) continue;
+            if (Trade.Side == EInvestoryOrderSide::Buy) ++EndlessComponent->MilestoneStartBuyExecuted;
+            else if (Trade.Side == EInvestoryOrderSide::Sell) ++EndlessComponent->MilestoneStartSellExecuted;
+        }
+    }
     EvaluationComponent->StatusHistory = S->StatusHistory;
     EvaluationComponent->SequenceCounter = S->EvaluationSequenceCounter;
     EvaluationComponent->LastNewsTurn = S->LastNewsTurn;

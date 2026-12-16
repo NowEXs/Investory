@@ -14,7 +14,7 @@ class THESIS_API UInvestoryRunSaveGame : public USaveGame
 {
     GENERATED_BODY()
 public:
-    UPROPERTY() int32 Version = 2;
+    UPROPERTY() int32 Version = 3;
     UPROPERTY() int32 BoardIndex = 0;
     UPROPERTY() int32 RollCount = 0;
     UPROPERTY() float Money = 20000.f;
@@ -36,7 +36,25 @@ public:
     UPROPERTY() bool bRecoveryPending = false;
     UPROPERTY() int32 FreeRestCredits = 0;
     UPROPERTY() bool bHasLivingExpenseDiscount = false;
-    UPROPERTY() int32 RemainingSetbackRolls = 0;
+    UPROPERTY() int32 RemainingSetbackRolls = 0; // Compatibility with pre-no-penalty saves.
+    UPROPERTY() int32 ConsecutiveMilestoneFailures = 0;
+    UPROPERTY() int32 FreeRestExpiryLap = 0;
+    UPROPERTY() int32 LivingDiscountExpiryLap = 0;
+    UPROPERTY() bool bHasDeepNewsAnalysisUnlock = false;
+    UPROPERTY() int32 MilestoneStartKnowledge = 10;
+    UPROPERTY() int32 MilestoneStartBuyExecuted = 0;
+    UPROPERTY() int32 MilestoneStartSellExecuted = 0;
+    UPROPERTY() int32 MilestoneStartPortfolioViews = 0;
+    UPROPERTY() int32 LiquidityGoodLaps = 0;
+    UPROPERTY() bool bLiquidityPaidAtLeastOnce = false;
+    UPROPERTY() TMap<FName, bool> AnalysisPracticeAnswers;
+    UPROPERTY() TArray<FInvestoryAnalysisPracticeRecord> AnalysisPracticeHistory;
+    UPROPERTY() int32 AnalysisPracticeCorrect = 0;
+    UPROPERTY() int32 MilestoneStartAnalysisAttempts = 0;
+    UPROPERTY() int32 MilestoneStartAnalysisCorrect = 0;
+    UPROPERTY() int32 PreviousLivingExpensesPaid = 0;
+    UPROPERTY() int32 PreviousAnalysisAttempts = 0;
+    UPROPERTY() int32 PreviousAnalysisCorrect = 0;
     UPROPERTY() bool bRetired = false;
     UPROPERTY() float PreviousNetWorth = 20000.f;
     UPROPERTY() int32 PreviousKnowledge = 0;

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "InvestoryAnalysisPracticeData.h"
 #include "InvestoryEndlessComponent.generated.h"
 
 /** Economic conditions rotate without endlessly increasing difficulty numbers. */
@@ -28,6 +29,10 @@ struct FInvestoryEndlessLapReport
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") FText MilestoneObjective;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") bool bMilestonePassed = false;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") bool bRecoverySuggested = false;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") int32 MilestonesClearedTotal = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") int32 AnalysisCorrectTotal = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") int32 AnalysisAttemptsTotal = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") FName RewardId = NAME_None;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") FText Consequence;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") float CashBeforeIncome = 0.0f;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") float PortfolioValue = 0.0f;
@@ -47,6 +52,17 @@ struct FInvestoryEndlessLapReport
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") float RoundScore = 0.0f;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") float RollingThreeRoundScore = 0.0f;
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") FString RoundGrade = TEXT("F");
+};
+
+/** Per-question immutable learning log. Unique QuestionId per session. */
+USTRUCT(BlueprintType)
+struct FInvestoryAnalysisPracticeRecord
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly) FName QuestionId = NAME_None;
+    UPROPERTY(BlueprintReadOnly) bool bCorrect = false;
+    UPROPERTY(BlueprintReadOnly) bool bCorrection = false;
+    UPROPERTY(BlueprintReadOnly) int32 LapAtAnswer = 0;
 };
 
 /** Read-only cumulative report. No replay of a prior lap's reward/penalty. */
@@ -86,13 +102,12 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Rewards", meta=(ClampMin="0.0"))
     float LivingExpenseDiscountAmount = 200.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Setback", meta=(ClampMin="0"))
-    int32 SetbackRollCount = 2;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Setback", meta=(ClampMin="0"))
-    int32 ExtraHappinessPerSetbackRoll = 1;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Setback", meta=(ClampMin="0", ClampMax="100"))
+    /** Legacy fields retained for existing Blueprint pins. Final v1 never applies milestone penalties. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Legacy", meta=(ClampMin="0"))
+    int32 SetbackRollCount = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Legacy", meta=(ClampMin="0"))
+    int32 ExtraHappinessPerSetbackRoll = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Investory|Endless|Legacy", meta=(ClampMin="0", ClampMax="100"))
     int32 MinimumHappinessForSetback = 35;
 
     /** Persist the lap CSV after each completed circuit, even when the player keeps playing. */
@@ -125,8 +140,25 @@ public:
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
     bool IsAtLapBoundary() const { return bAtLapBoundary; }
 
-    /** Called when the next successful dice roll begins. */
-    void MarkContinuingAfterLap() { bAtLapBoundary = false; }
+    /** Called on a successful roll, after the player elected to continue. */
+    void MarkContinuingAfterLap();
+
+    /** Validate answers in DataTable; incorrect answers may be corrected later, but each unique question earns credit once.
+        Execute on the authoritative server in multiplayer (RPC integration is separate). */
+    UFUNCTION(BlueprintCallable, Category="Investory|Endless|Analysis")
+    bool SubmitAnalysisPracticeAnswer(UDataTable* QuestionTable, FName QuestionId, int32 SelectedOption,
+        bool& bOutCorrect, FText& OutExplanation);
+
+    UFUNCTION(BlueprintPure, Category="Investory|Endless|Analysis")
+    int32 GetAnalysisPracticeAttempts() const { return AnalysisPracticeAnswers.Num(); }
+    UFUNCTION(BlueprintPure, Category="Investory|Endless|Analysis")
+    int32 GetAnalysisPracticeCorrect() const { return AnalysisPracticeCorrect; }
+    UFUNCTION(BlueprintPure, Category="Investory|Endless|Milestone")
+    FText GetRecoveryGuidance() const;
+    UFUNCTION(BlueprintPure, Category="Investory|Endless|Milestone")
+    int32 GetConsecutiveMilestoneFailures() const { return ConsecutiveMilestoneFailures; }
+    UFUNCTION(BlueprintPure, Category="Investory|Endless|Milestone")
+    bool HasDeepNewsAnalysisUnlock() const { return bHasDeepNewsAnalysisUnlock; }
 
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
     int32 GetLastCompletedLap() const { return LastCompletedLap; }
@@ -148,13 +180,19 @@ public:
     FText GetCurrentEconomyPhaseDescription() const;
 
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
-    int32 GetFreeRestCredits() const { return FreeRestCredits; }
+    int32 GetFreeRestCredits() const
+    {
+        return FreeRestExpiryLap > 0 && LastCompletedLap >= FreeRestExpiryLap ? 0 : FreeRestCredits;
+    }
 
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
-    bool HasLivingExpenseDiscount() const { return bHasLivingExpenseDiscount; }
+    bool HasLivingExpenseDiscount() const
+    {
+        return bHasLivingExpenseDiscount && (LivingDiscountExpiryLap <= 0 || LastCompletedLap < LivingDiscountExpiryLap);
+    }
 
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
-    float PeekLivingExpenseDiscount() const { return bHasLivingExpenseDiscount ? FMath::Max(0.0f, LivingExpenseDiscountAmount) : 0.0f; }
+    float PeekLivingExpenseDiscount() const { return HasLivingExpenseDiscount() ? FMath::Clamp(LivingExpenseDiscountAmount, 0.0f, 200.0f) : 0.0f; }
 
     UFUNCTION(BlueprintCallable, Category="Investory|Endless")
     float ConsumeLivingExpenseDiscount();
@@ -162,7 +200,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Investory|Endless")
     bool ConsumeFreeRestCredit();
 
-    /** Only call once when a dice roll successfully starts (not when Burnout blocks it). */
+    /** Deprecated compatibility stub; always returns zero (no milestone penalties). */
     UFUNCTION(BlueprintCallable, Category="Investory|Endless")
     int32 ConsumeSetbackOnSuccessfulRoll(int32 CurrentHappiness);
 
@@ -181,12 +219,30 @@ private:
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bRecoveryMissionPending = false;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 FreeRestCredits = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bHasLivingExpenseDiscount = false;
-    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 RemainingSetbackRolls = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 RemainingSetbackRolls = 0; // Legacy, always 0.
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 ConsecutiveMilestoneFailures = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 FreeRestExpiryLap = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 LivingDiscountExpiryLap = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bHasDeepNewsAnalysisUnlock = false;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestoneStartKnowledge = 10;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestoneStartBuyExecuted = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestoneStartSellExecuted = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestoneStartPortfolioViews = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 LiquidityGoodLaps = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bLiquidityPaidAtLeastOnce = false;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") TMap<FName, bool> AnalysisPracticeAnswers;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") TArray<FInvestoryAnalysisPracticeRecord> AnalysisPracticeHistory;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 AnalysisPracticeCorrect = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestoneStartAnalysisAttempts = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestoneStartAnalysisCorrect = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") float PreviousNetWorth = 20000.0f;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousKnowledge = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousOrdersExecuted = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousPortfolioViews = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousUnpaidExpenses = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousLivingExpensesPaid = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousAnalysisAttempts = 0;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousAnalysisCorrect = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousForcedBurnouts = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousScamAnswered = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 PreviousScamGood = 0;

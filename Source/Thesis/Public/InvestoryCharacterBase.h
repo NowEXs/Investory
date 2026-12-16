@@ -120,6 +120,16 @@ public:
     UFUNCTION(BlueprintCallable, Category="Investory|Endless")
     FInvestoryEndlessLapReport CompleteEndlessBoardLap(int32 CompletedLaps);
 
+    /** For the new Knowledge & Learning UI: authoritative table-validated answer submission. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Endless|Analysis")
+    bool SubmitAnalysisPracticeAnswer(UDataTable* QuestionTable, FName QuestionId, int32 SelectedOption,
+        bool& bOutCorrect, FText& OutExplanation);
+
+    /** Finalize a resolved tile/market turn. Call AFTER closing every event/market UI.
+        The next dice implementation remains independent; do not call this on button-click. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Turn Flow")
+    FInvestoryEndlessLapReport FinishResolvedTurn(bool bCompletedFullLap, int32 CompletedLaps);
+
     /** Optional: use for an event/scam outcome when migrating BP; does not change stock trades or Shop pricing. */
     UFUNCTION(BlueprintCallable, Category="Investory|Endless|Balance")
     void ApplyBalancedEventOutcome(float MoneyDelta, int32 HappinessDelta, int32 KnowledgeDelta);

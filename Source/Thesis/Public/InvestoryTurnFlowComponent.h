@@ -86,6 +86,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="Investory|Turn Flow")
     FInvestoryGameplayTurnResult StartTurn();
 
+    /** Reset counters for a genuinely new play session (not on LoadCurrentRun). */
+    UFUNCTION(BlueprintCallable, Category="Investory|Turn Flow")
+    void ResetTurnFlow();
+
     /**
      * Call ONCE from the existing BP_TopDownCharacter "Finish Tile Resolution" event,
      * after the player has acknowledged Event/News/Scam/Shop feedback.

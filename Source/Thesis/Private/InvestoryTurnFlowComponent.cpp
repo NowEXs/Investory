@@ -7,6 +7,18 @@ UInvestoryTurnFlowComponent::UInvestoryTurnFlowComponent()
     PrimaryComponentTick.bCanEverTick = false;
 }
 
+void UInvestoryTurnFlowComponent::ResetTurnFlow()
+{
+    TurnNumber = 0;
+    MarketActionsRemaining = 0;
+    Phase = EInvestoryTurnPhase::Finished;
+    bTurnActive = false;
+    CompletedMovesSinceMarketOpening = 0;
+    bMarketOpeningEventCheckedThisTurn = false;
+    bMarketOpeningEventShown = false;
+    bMarketOpeningEventInvestmentTile = false;
+}
+
 FInvestoryGameplayTurnResult UInvestoryTurnFlowComponent::StartTurn()
 {
     FInvestoryGameplayTurnResult Result;

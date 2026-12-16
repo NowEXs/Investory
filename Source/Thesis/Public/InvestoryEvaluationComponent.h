@@ -451,6 +451,8 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Investory|Evaluation")
     FInvestoryPlayerProgress GetProgress() const { return Progress; }
+    /** C++ read-only feed for achievement tracking; investment logs are the execution source of truth. */
+    const TArray<FInvestoryInvestmentRecord>& GetInvestmentRecords() const { return InvestmentLog; }
 
     UFUNCTION(BlueprintCallable, Category="Investory|Evaluation|Export")
     bool ExportEvaluationCsv(FString FolderLabel, FString& OutDirectory, FText& OutMessage) const;
