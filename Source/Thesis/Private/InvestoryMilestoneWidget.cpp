@@ -19,18 +19,24 @@
 #include "Engine/Font.h"
 #include "UObject/ConstructorHelpers.h"
 
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
+#include "Engine/Texture2D.h"
+#include "ImageUtils.h"
+#include "Misc/Paths.h"
+#include "Styling/SlateTypes.h"
+
 #define LOCTEXT_NAMESPACE "InvestoryMilestoneUI"
 
 namespace
 {
-const FLinearColor Ink(0.14f, 0.22f, 0.30f, 1.f);
-const FLinearColor Teal(0.09f, 0.49f, 0.39f, 1.f);
-const FLinearColor TealLight(0.79f, 0.93f, 0.84f, 1.f);
-const FLinearColor Sky(0.26f, 0.59f, 0.78f, 1.f);
-const FLinearColor Yellow(1.00f, 0.79f, 0.36f, 1.f);
-const FLinearColor Cream(0.99f, 0.97f, 0.91f, 1.f);
-const FLinearColor Muted(0.40f, 0.47f, 0.52f, 1.f);
-const FLinearColor White(1.f, 1.f, 1.f, 1.f);
+const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(65,42,39));
+const FLinearColor Teal = FLinearColor::FromSRGBColor(FColor(12,102,83));
+const FLinearColor Muted = FLinearColor::FromSRGBColor(FColor(92,74,66));
+const FLinearColor Yellow = FLinearColor::FromSRGBColor(FColor(245,152,40));
 
 UTextBlock* MakeText(UWidgetTree* Tree, UFont* FontAsset, const FText& Text,
                      int32 Size, const FLinearColor& Color, bool bWrap = true)
@@ -59,20 +65,6 @@ UBorder* MakeBlock(UWidgetTree* Tree, const FLinearColor& Color,
     return Block;
 }
 
-UBorder* MakeTag(UWidgetTree* Tree, UFont* FontAsset, const FText& Text,
-                 const FLinearColor& Background, const FLinearColor& Foreground)
-{
-    UBorder* Tag = MakeBlock(Tree, Background, FMargin(12.f, 5.f));
-    Tag->SetContent(MakeText(Tree, FontAsset, Text, 14, Foreground));
-    return Tag;
-}
-
-void AddGap(UWidgetTree* Tree, UVerticalBox* Parent, float Height)
-{
-    USizeBox* Gap = Tree->ConstructWidget<USizeBox>();
-    Gap->SetHeightOverride(Height);
-    Parent->AddChildToVerticalBox(Gap);
-}
 }
 
 UInvestoryMilestoneWidget::UInvestoryMilestoneWidget(const FObjectInitializer& ObjectInitializer)
@@ -107,103 +99,93 @@ void UInvestoryMilestoneWidget::NativeOnInitialized()
     DimSlot->SetHorizontalAlignment(HAlign_Fill);
     DimSlot->SetVerticalAlignment(VAlign_Fill);
 
-    // 900 x 590 fits inside the game's 1280 x 720 reference resolution.
-    USizeBox* FrameSize = WidgetTree->ConstructWidget<USizeBox>();
-    FrameSize->SetWidthOverride(900.f);
-    FrameSize->SetHeightOverride(590.f);
-    UOverlaySlot* CenterSlot = Root->AddChildToOverlay(FrameSize);
-    CenterSlot->SetHorizontalAlignment(HAlign_Center);
-    CenterSlot->SetVerticalAlignment(VAlign_Center);
-
-    // Two layers form a bold, board-game-style outline without extra assets.
-    UBorder* Outer = MakeBlock(WidgetTree, Ink, FMargin(4.f));
-    FrameSize->AddChild(Outer);
-    UBorder* Card = MakeBlock(WidgetTree, Cream, FMargin(17.f));
-    Outer->SetContent(Card);
-
-    UVerticalBox* Main = WidgetTree->ConstructWidget<UVerticalBox>();
-    Card->SetContent(Main);
-
-    // Header: mint brand strip, title/subtitle and compact exit control.
-    UBorder* HeaderBand = MakeBlock(WidgetTree, TealLight, FMargin(16.f, 11.f));
-    Main->AddChildToVerticalBox(HeaderBand);
-    UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>();
-    HeaderBand->SetContent(Header);
-
-    UVerticalBox* TitleStack = WidgetTree->ConstructWidget<UVerticalBox>();
-    UHorizontalBoxSlot* TitleSlot = Header->AddChildToHorizontalBox(TitleStack);
-    TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    TitleStack->AddChildToVerticalBox(MakeText(WidgetTree, UIFont,
-        LOCTEXT("PanelTitle", "เป้าหมายและความสำเร็จ"), 27, Ink));
-    HeaderSubtitle = MakeText(WidgetTree, UIFont,
-        LOCTEXT("PanelSubtitle", "ภารกิจทั้งหมดทำพร้อมกันได้  |  สำเร็จทันทีเมื่อครบเงื่อนไข"), 14, Teal);
-    TitleStack->AddChildToVerticalBox(HeaderSubtitle);
-
-    UButton* Close = WidgetTree->ConstructWidget<UButton>();
-    Close->SetBackgroundColor(FLinearColor(0.89f, 0.55f, 0.57f, 1.f));
-    Close->AddChild(MakeText(WidgetTree, UIFont, FText::FromString(TEXT("  X  ")), 19, White, false));
-    Close->OnClicked.AddDynamic(this, &UInvestoryMilestoneWidget::ClosePanel);
-    UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(Close);
-    CloseSlot->SetVerticalAlignment(VAlign_Top);
-
-    AddGap(WidgetTree, Main, 12.f);
-
-    // Always-visible overall completion summary.
-    UBorder* SummaryPanel = MakeBlock(WidgetTree, White, FMargin(16.f, 11.f));
-    Main->AddChildToVerticalBox(SummaryPanel);
-    UVerticalBox* SummaryContent = WidgetTree->ConstructWidget<UVerticalBox>();
-    SummaryPanel->SetContent(SummaryContent);
-    HeaderCount = MakeText(WidgetTree, UIFont,
-        LOCTEXT("HeaderLoading", "กำลังโหลดข้อมูลเป้าหมาย..."), 18, Ink);
-    SummaryContent->AddChildToVerticalBox(HeaderCount);
-    AddGap(WidgetTree, SummaryContent, 7.f);
-    USizeBox* OverallTrack = WidgetTree->ConstructWidget<USizeBox>();
-    OverallTrack->SetHeightOverride(11.f);
-    SummaryContent->AddChildToVerticalBox(OverallTrack);
+    // Coordinates use the original artwork. Scale the entire tree, including hit boxes.
+    UScaleBox* Fit = WidgetTree->ConstructWidget<UScaleBox>();
+    Fit->SetStretch(EStretch::ScaleToFit);
+    Fit->SetStretchDirection(EStretchDirection::DownOnly);
+    auto* FitSlot = Root->AddChildToOverlay(Fit);
+    FitSlot->SetHorizontalAlignment(HAlign_Fill);
+    FitSlot->SetVerticalAlignment(VAlign_Fill);
+    FitSlot->SetPadding(FMargin(12.f));
+    auto* Frame = WidgetTree->ConstructWidget<USizeBox>();
+    Frame->SetWidthOverride(1448.f);
+    Frame->SetHeightOverride(1086.f);
+    auto* FitChild = CastChecked<UScaleBoxSlot>(Fit->AddChild(Frame));
+    FitChild->SetHorizontalAlignment(HAlign_Center);
+    FitChild->SetVerticalAlignment(VAlign_Center);
+    auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+    Frame->AddChild(Canvas);
+    auto Place = [Canvas](UWidget* Child, float X, float Y, float W, float H)
+    {
+        auto* Cell = Canvas->AddChildToCanvas(Child);
+        Cell->SetPosition(FVector2D(X,Y));
+        Cell->SetSize(FVector2D(W,H));
+    };
+    auto* Art = FImageUtils::ImportFileAsTexture2D(
+        FPaths::Combine(FPaths::ProjectContentDir(), TEXT("InvestoryArt/Milestone.png")));
+    if (Art)
+    {
+        auto* Image = WidgetTree->ConstructWidget<UImage>();
+        Image->SetBrushFromTexture(Art, false);
+        Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Image,0,0,1448,1086);
+    }
+    else
+    {
+        Place(MakeBlock(WidgetTree,FLinearColor(1.f,.91f,.76f)),80,80,1288,945);
+    }
+    auto Label = [this](const TCHAR* Value, int32 Size)
+    {
+        auto* T = MakeText(WidgetTree,UIFont,FText::FromString(Value),Size,Ink,false);
+        T->SetJustification(ETextJustify::Center);
+        return T;
+    };
+    auto Button = [this](UTextBlock* T)
+    {
+        auto* B = WidgetTree->ConstructWidget<UButton>();
+        FButtonStyle Style;
+        Style.Normal.DrawAs = ESlateBrushDrawType::NoDrawType;
+        Style.Hovered = Style.Normal;
+        Style.Pressed = Style.Normal;
+        B->SetStyle(Style);
+        B->AddChild(T);
+        return B;
+    };
+    Place(Label(TEXT("เป้าหมายและความสำเร็จ"),35),288,111,590,82);
+    HeaderCount = Label(TEXT(""),21);
+    Place(HeaderCount,877,126,296,60);
     TotalProgress = WidgetTree->ConstructWidget<UProgressBar>();
     TotalProgress->SetFillColorAndOpacity(Teal);
-    TotalProgress->SetPercent(0.f);
-    OverallTrack->AddChild(TotalProgress);
-
-    AddGap(WidgetTree, Main, 10.f);
-
-    UHorizontalBox* Tabs = WidgetTree->ConstructWidget<UHorizontalBox>();
-    Main->AddChildToVerticalBox(Tabs);
-    MilestoneTabButton = WidgetTree->ConstructWidget<UButton>();
-    MilestoneTabLabel = MakeText(WidgetTree, UIFont,
-        LOCTEXT("TabMilestones", "เป้าหมาย (8)"), 17, White, false);
-    MilestoneTabButton->AddChild(MilestoneTabLabel);
-    MilestoneTabButton->OnClicked.AddDynamic(this, &UInvestoryMilestoneWidget::ShowMilestones);
-    UHorizontalBoxSlot* MilestoneSlot = Tabs->AddChildToHorizontalBox(MilestoneTabButton);
-    MilestoneSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-
-    AchievementTabButton = WidgetTree->ConstructWidget<UButton>();
-    AchievementTabLabel = MakeText(WidgetTree, UIFont,
-        LOCTEXT("TabAchievements", "ความสำเร็จถาวร (12)"), 17, Ink, false);
-    AchievementTabButton->AddChild(AchievementTabLabel);
-    AchievementTabButton->OnClicked.AddDynamic(this, &UInvestoryMilestoneWidget::ShowAchievements);
-    UHorizontalBoxSlot* AchievementSlot = Tabs->AddChildToHorizontalBox(AchievementTabButton);
-    AchievementSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    AchievementSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
-
-    AddGap(WidgetTree, Main, 10.f);
-
-    UBorder* ListArea = MakeBlock(WidgetTree, FLinearColor(0.96f, 0.94f, 0.88f, 1.f), FMargin(10.f));
-    UVerticalBoxSlot* ListSlot = Main->AddChildToVerticalBox(ListArea);
-    ListSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
-    ListArea->SetContent(Scroll);
+    Place(TotalProgress,904,189,242,13);
+    auto* Close = Button(Label(TEXT("X"),36));
+    Close->OnClicked.AddDynamic(this,&UInvestoryMilestoneWidget::ClosePanel);
+    Place(Close,1204,102,130,122);
+    MilestoneTabLabel = Label(TEXT("เป้าหมาย"),24);
+    AchievementTabLabel = Label(TEXT("ความสำเร็จถาวร"),24);
+    MilestoneTabButton = Button(MilestoneTabLabel);
+    AchievementTabButton = Button(AchievementTabLabel);
+    MilestoneTabButton->OnClicked.AddDynamic(this,&UInvestoryMilestoneWidget::ShowMilestones);
+    AchievementTabButton->OnClicked.AddDynamic(this,&UInvestoryMilestoneWidget::ShowAchievements);
+    Place(MilestoneTabButton,176,264,416,79);
+    Place(AchievementTabButton,608,264,414,79);
+    // Replace the painted scrollbar with a page position indicator.
+    auto* Track = WidgetTree->ConstructWidget<UProgressBar>();
+    Track->SetBarFillType(EProgressBarFillType::TopToBottom);
+    Track->SetFillColorAndOpacity(Teal);
+    Place(Track,1272,370,32,502);
+    PageTrack = Track;
     Rows = WidgetTree->ConstructWidget<UVerticalBox>();
-    Scroll->AddChild(Rows);
-
-    AddGap(WidgetTree, Main, 9.f);
-    UBorder* FooterBand = MakeBlock(WidgetTree, TealLight, FMargin(11.f, 7.f));
-    Main->AddChildToVerticalBox(FooterBand);
-    Toast = MakeText(WidgetTree, UIFont,
-        LOCTEXT("NoPenalty", "ทุกเป้าหมายทำพร้อมกันได้  •  ไม่ผ่านไม่มีบทลงโทษ  •  รางวัลรับครั้งเดียว"),
-        13, Teal);
-    FooterBand->SetContent(Toast);
-
+    Place(Rows,160,380,1100,492);
+    auto* Back = Button(Label(TEXT("<"),28));
+    auto* Forward = Button(Label(TEXT(">"),28));
+    Back->OnClicked.AddDynamic(this,&UInvestoryMilestoneWidget::PreviousPage);
+    Forward->OnClicked.AddDynamic(this,&UInvestoryMilestoneWidget::NextPage);
+    PageLabel = Label(TEXT(""),20);
+    Place(Back,1030,268,61,73);
+    Place(PageLabel,1092,280,125,60);
+    Place(Forward,1218,268,65,73);
+    Toast = Label(TEXT(""),19);
+    Place(Toast,222,934,966,65);
     ShowMilestones();
 }
 
@@ -238,13 +220,25 @@ void UInvestoryMilestoneWidget::NativeTick(const FGeometry& MyGeometry, float In
     }
 }
 
+void UInvestoryMilestoneWidget::PreviousPage()
+{
+    PageIndex = (PageIndex + PageCount - 1) % PageCount;
+    RefreshEntries();
+}
+
+void UInvestoryMilestoneWidget::NextPage()
+{
+    PageIndex = (PageIndex + 1) % PageCount;
+    RefreshEntries();
+}
+
 void UInvestoryMilestoneWidget::ShowMilestones()
 {
     bAchievementsTab = false;
-    if (MilestoneTabButton) MilestoneTabButton->SetBackgroundColor(Teal);
-    if (AchievementTabButton) AchievementTabButton->SetBackgroundColor(FLinearColor(0.92f, 0.89f, 0.80f, 1.f));
-    if (MilestoneTabLabel) MilestoneTabLabel->SetColorAndOpacity(FSlateColor(White));
-    if (AchievementTabLabel) AchievementTabLabel->SetColorAndOpacity(FSlateColor(Ink));
+    PageIndex = 0;
+    MilestoneTabButton->SetRenderOpacity(1.f);
+    AchievementTabButton->SetRenderOpacity(.58f);
+    Toast->SetText(LOCTEXT("Levels","ทำพร้อมกันได้ทุกข้อ ผ่านแล้วขึ้นระดับใหม่และรับรางวัลเท่าเดิม"));
     LastRowsKey.Reset();
     RefreshEntries();
 }
@@ -252,10 +246,10 @@ void UInvestoryMilestoneWidget::ShowMilestones()
 void UInvestoryMilestoneWidget::ShowAchievements()
 {
     bAchievementsTab = true;
-    if (MilestoneTabButton) MilestoneTabButton->SetBackgroundColor(FLinearColor(0.92f, 0.89f, 0.80f, 1.f));
-    if (AchievementTabButton) AchievementTabButton->SetBackgroundColor(Sky);
-    if (MilestoneTabLabel) MilestoneTabLabel->SetColorAndOpacity(FSlateColor(Ink));
-    if (AchievementTabLabel) AchievementTabLabel->SetColorAndOpacity(FSlateColor(White));
+    PageIndex = 0;
+    AchievementTabButton->SetRenderOpacity(1.f);
+    MilestoneTabButton->SetRenderOpacity(.58f);
+    Toast->SetText(LOCTEXT("Forever","ปลดล็อกครั้งเดียว เก็บสะสมข้ามเกม"));
     LastRowsKey.Reset();
     RefreshEntries();
 }
@@ -343,8 +337,8 @@ void UInvestoryMilestoneWidget::RefreshEntries()
     // FText::Format supports runtime-selected localized templates. FString::Printf
     // requires a compile-time literal format in UE 5.7 and fails with a ternary.
     const FText SummaryFormat = bAchievementsTab
-        ? LOCTEXT("AchievementsSummary", "ปลดล็อกแล้ว {0} / {1} ความสำเร็จ")
-        : LOCTEXT("MilestonesSummary", "เคยสำเร็จ {0} / {1} เป้าหมาย • แต่ละเป้าหมายทำซ้ำและเลื่อนระดับได้");
+        ? LOCTEXT("AchievementsSummary", "ปลดล็อก {0} / {1}")
+        : LOCTEXT("MilestonesSummary", "เคยผ่าน {0} / {1}");
     HeaderCount->SetText(FText::Format(SummaryFormat,
         FText::AsNumber(Complete), FText::AsNumber(Total)));
     if (TotalProgress) TotalProgress->SetPercent(Total > 0 ? float(Complete) / float(Total) : 0.f);
@@ -353,81 +347,56 @@ void UInvestoryMilestoneWidget::RefreshEntries()
     if (AchievementTabLabel) AchievementTabLabel->SetText(FText::FromString(
         FString::Printf(TEXT("ความสำเร็จถาวร (%d)"), bAchievementsTab ? Total : 12)));
 
+    PageCount = FMath::Max(1,(Total+2)/3);
+    PageIndex = FMath::Clamp(PageIndex,0,PageCount-1);
     FString Key = FString::Printf(TEXT("%d:%d:%d"), bAchievementsTab ? 1 : 0, Complete, Total);
     for (const FRowData& R : Data)
     {
         Key += FString::Printf(TEXT("|%d:%d:%d:%s:%s:%s"), R.Progress, R.Target,
             R.CompletionCount, *R.Title.ToString(), *R.Description.ToString(), *R.Reward.ToString());
     }
+    Key += FString::Printf(TEXT("#%d"), PageIndex);
     if (Key == LastRowsKey) return;
     LastRowsKey = Key;
+    PageTrack->SetPercent(float(PageIndex+1)/float(PageCount));
+    PageLabel->SetText(FText::FromString(FString::Printf(TEXT("%d / %d"),PageIndex+1,PageCount)));
     Rows->ClearChildren();
 
-    for (int32 Index = 0; Index < Data.Num(); ++Index)
+    for (int32 Index = PageIndex*3; Index < FMath::Min(Total,PageIndex*3+3); ++Index)
     {
         const FRowData& R = Data[Index];
-        UBorder* TileOutline = MakeBlock(WidgetTree,
-            R.bDone ? Teal : FLinearColor(0.86f, 0.80f, 0.67f, 1.f), FMargin(2.f));
-        UVerticalBoxSlot* TileSlot = Rows->AddChildToVerticalBox(TileOutline);
-        TileSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 9.f));
-        UBorder* Tile = MakeBlock(WidgetTree,
-            R.bDone ? FLinearColor(0.91f, 0.98f, 0.92f, 1.f) : White,
-            FMargin(14.f, 11.f));
-        TileOutline->SetContent(Tile);
-        UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>();
-        Tile->SetContent(Content);
-
-        UHorizontalBox* Top = WidgetTree->ConstructWidget<UHorizontalBox>();
-        Content->AddChildToVerticalBox(Top);
-        UBorder* NumberTag = MakeTag(WidgetTree, UIFont,
-            FText::FromString(FString::Printf(TEXT("%02d"), Index + 1)),
-            R.bDone ? Teal : Yellow, R.bDone ? White : Ink);
-        Top->AddChildToHorizontalBox(NumberTag);
-        UTextBlock* Title = MakeText(WidgetTree, UIFont, R.Title, 19, Ink);
-        UHorizontalBoxSlot* NameSlot = Top->AddChildToHorizontalBox(Title);
-        NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-        NameSlot->SetPadding(FMargin(12.f, 3.f, 8.f, 0.f));
-        UBorder* Status = MakeTag(WidgetTree, UIFont,
-            R.bDone ? FText::FromString(FString::Printf(TEXT("ผ่านแล้ว %d ครั้ง"), R.CompletionCount)) : LOCTEXT("InProgress", "กำลังทำ"),
-            R.bDone ? TealLight : FLinearColor(1.f, 0.92f, 0.72f, 1.f),
-            R.bDone ? Teal : Ink);
-        Top->AddChildToHorizontalBox(Status);
-
-        UVerticalBoxSlot* DescSlot = Content->AddChildToVerticalBox(
-            MakeText(WidgetTree, UIFont, R.Description, 15, Muted));
-        DescSlot->SetPadding(FMargin(2.f, 8.f, 2.f, 9.f));
-
-        UHorizontalBox* ProgressHeader = WidgetTree->ConstructWidget<UHorizontalBox>();
-        Content->AddChildToVerticalBox(ProgressHeader);
-        UTextBlock* ProgressLabel = MakeText(WidgetTree, UIFont,
-            LOCTEXT("ProgressLabel", "ความคืบหน้า"), 13, Muted);
-        UHorizontalBoxSlot* ProgressLabelSlot = ProgressHeader->AddChildToHorizontalBox(ProgressLabel);
-        ProgressLabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-        UTextBlock* ProgressCount = MakeText(WidgetTree, UIFont,
-            FText::FromString(FString::Printf(TEXT("%d / %d"),
-                FMath::Clamp(R.Progress, 0, R.Target), R.Target)),
-            13, R.bDone ? Teal : Ink, false);
-        ProgressHeader->AddChildToHorizontalBox(ProgressCount);
-
-        AddGap(WidgetTree, Content, 4.f);
-        USizeBox* TrackBox = WidgetTree->ConstructWidget<USizeBox>();
-        TrackBox->SetHeightOverride(12.f);
-        Content->AddChildToVerticalBox(TrackBox);
-        UProgressBar* Progress = WidgetTree->ConstructWidget<UProgressBar>();
-        Progress->SetPercent(FMath::Clamp(float(R.Progress) / float(R.Target), 0.f, 1.f));
-        Progress->SetFillColorAndOpacity(R.bDone ? Teal : Yellow);
-        TrackBox->AddChild(Progress);
-
-        AddGap(WidgetTree, Content, 9.f);
-        UBorder* RewardBand = MakeBlock(WidgetTree,
-            R.bDone ? TealLight : FLinearColor(0.94f, 0.96f, 0.97f, 1.f),
-            FMargin(10.f, 5.f));
-        Content->AddChildToVerticalBox(RewardBand);
-        const FText RewardText = FText::Format(
-            bAchievementsTab ? LOCTEXT("PermanentReward", "รางวัลสะสม: {0}")
-                             : LOCTEXT("MilestoneReward", "รางวัลภารกิจ: {0}"), R.Reward);
-        RewardBand->SetContent(MakeText(WidgetTree, UIFont, RewardText, 14,
-            R.bDone ? Teal : Ink));
+        auto* Box = WidgetTree->ConstructWidget<USizeBox>();
+        Box->SetHeightOverride(166.f);
+        Rows->AddChildToVerticalBox(Box);
+        auto* Entry = WidgetTree->ConstructWidget<UCanvasPanel>();
+        Box->AddChild(Entry);
+        auto Cell = [this,Entry](UWidget* W, float X, float Y, float Width, float Height)
+        {
+            auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
+            Scale->SetStretch(EStretch::ScaleToFit);
+            Scale->SetStretchDirection(EStretchDirection::DownOnly);
+            auto* Inner = CastChecked<UScaleBoxSlot>(Scale->AddChild(W));
+            Inner->SetHorizontalAlignment(HAlign_Left);
+            Inner->SetVerticalAlignment(VAlign_Center);
+            auto* C = Entry->AddChildToCanvas(Scale);
+            C->SetPosition(FVector2D(X,Y));
+            C->SetSize(FVector2D(Width,Height));
+        };
+        Cell(MakeText(WidgetTree,UIFont,R.Title,23,Ink,false),25,5,807,47);
+        const FText State = bAchievementsTab
+            ? (R.bDone ? LOCTEXT("Done","ปลดล็อกแล้ว") : LOCTEXT("Locked","ยังไม่ปลดล็อก"))
+            : FText::Format(LOCTEXT("Times","ผ่านแล้ว {0} ครั้ง"),FText::AsNumber(R.CompletionCount));
+        Cell(MakeText(WidgetTree,UIFont,State,18,Teal,false),864,6,210,45);
+        Cell(MakeText(WidgetTree,UIFont,R.Description,18,Muted,false),25,48,1048,45);
+        Cell(MakeText(WidgetTree,UIFont,R.Reward,16,Teal,false),25,92,660,43);
+        const int32 Value = bAchievementsTab && R.bDone ? R.Target : FMath::Clamp(R.Progress,0,R.Target);
+        auto* Bar = WidgetTree->ConstructWidget<UProgressBar>();
+        Bar->SetPercent(float(Value)/float(R.Target));
+        Bar->SetFillColorAndOpacity(Value == R.Target ? Teal : Yellow);
+        auto* BarSlot = Entry->AddChildToCanvas(Bar);
+        BarSlot->SetPosition(FVector2D(700,106));
+        BarSlot->SetSize(FVector2D(237,17));
+        Cell(MakeText(WidgetTree,UIFont,FText::FromString(FString::Printf(TEXT("%d / %d"),Value,R.Target)),17,Ink,false),953,91,127,45);
     }
 }
 

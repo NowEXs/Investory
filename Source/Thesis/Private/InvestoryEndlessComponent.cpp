@@ -300,9 +300,11 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
         20.0f * NewUnpaid, 0.0f, 100.0f);
     // Knowledge: primary growth/status score + optional quality of Scam/Quiz outcomes this lap.
     // Skip absent topics rather than punishing a player for dice rolls that never hit the topic.
+    const float GrowthTarget = Status->MaxKnowledgeGainPerLap <= 0 ? 4.f :
+        FMath::Min(float(Status->MaxKnowledgeGainPerLap), PreviousKnowledge >= 90 ? 1.f : (PreviousKnowledge >= 70 ? 2.f : 4.f));
     const float GrowthKnowledgeScore = FMath::Clamp(
         70.0f * FMath::Clamp(static_cast<float>(Status->Knowledge) / 70.0f, 0.0f, 1.0f) +
-        30.0f * FMath::Clamp(static_cast<float>(NewKnowledge) / 4.0f, 0.0f, 1.0f), 0.0f, 100.0f);
+        30.0f * FMath::Clamp(static_cast<float>(NewKnowledge) / GrowthTarget, 0.0f, 1.0f), 0.0f, 100.0f);
     float KnowledgeWeighted = GrowthKnowledgeScore * 0.50f;
     float KnowledgeWeightSum = 0.50f;
     if (NewScamAnswers > 0)
@@ -345,7 +347,10 @@ FInvestoryEndlessLapReport UInvestoryEndlessComponent::CompleteBoardLap(int32 Co
     Report.MilestonesClearedTotal = MilestonesCleared;
 
     // Assess goal BEFORE salary, then give the recurring budget at the start of the next lap.
-    Report.LapIncomeGranted = FMath::Max(0.0f, IncomePerCompletedLap);
+    // Preserve support near starting wealth. Include shares so moving cash to
+    // the portfolio does not restore the higher allowance.
+    const float WealthFactor = FMath::Clamp((NetWorth - 20000.f) / 10000.f, 0.f, 1.f);
+    Report.LapIncomeGranted = FMath::RoundToFloat(FMath::Max(0.f, IncomePerCompletedLap) * (1.f - WealthFactor + 0.65f * FMath::Clamp((18000.f-NetWorth) / 5000.f, 0.f, 1.f)));
     if (Report.LapIncomeGranted > 0.0f)
     {
         Status->ChangeMoney(Report.LapIncomeGranted);
@@ -503,8 +508,7 @@ TArray<FInvestoryMilestoneView> UInvestoryEndlessComponent::GetMilestoneCatalog(
     const int32 Hap = Status ? Status->Happiness : 0;
     const int32 Knowledge = Status ? Status->Knowledge : 0;
     const int32 Paid = P ? P->LivingExpensePaidCount : 0;
-    const int32 Unpaid = P ? P->LivingExpenseUnpaidCount : 0;
-    const int32 Burnout = P ? P->ForceThroughBurnoutCount : 0;
+    const int32 SafeDecisions = P ? P->ScamGood + P->ScamBest : 0;
     const int32 Views = P ? P->PortfolioViews : 0;
     const int32 Rolls = Player ? Player->RollCount : 0;
     const int32 AnalysisAttempts = AnalysisPracticeAnswers.Num();
@@ -548,7 +552,7 @@ TArray<FInvestoryMilestoneView> UInvestoryEndlessComponent::GetMilestoneCatalog(
         }
         case 2:
         {
-            const int32 NeedRolls = 1 + L * 2;
+            const int32 NeedRolls = 4 + L * 8;
             const int32 NeedHap = FMath::Min(75, 40 + 5 * L);
             V.Target = 2;
             V.Progress = (Rolls >= NeedRolls ? 1 : 0) + (Hap >= NeedHap ? 1 : 0);
@@ -559,20 +563,29 @@ TArray<FInvestoryMilestoneView> UInvestoryEndlessComponent::GetMilestoneCatalog(
         }
         case 3:
         {
-            const int32 NeededKnowledge = FMath::Min(95, MilestoneStartKnowledge + 5 * (L + 1));
-            const int32 NeededAnalysis = L + 1;
-            V.Target = 1;
-            V.Progress = (Knowledge >= NeededKnowledge && Knowledge > MilestoneStartKnowledge && NeededKnowledge < 95) ||
-                (Knowledge >= 95 && AnalysisCorrect >= NeededAnalysis) ? 1 : 0;
-            V.Objective = FText::FromString(FString::Printf(TEXT("เพิ่ม Knowledge ถึง %d หรือเมื่อ Knowledge เต็มใกล้ 100 ให้ตอบแบบฝึกวิเคราะห์ถูกสะสม %d ข้อ"), NeededKnowledge, NeededAnalysis));
+            const int32 Start = FMath::Clamp(MilestoneStartKnowledge,0,100);
+            const int32 GrowthLevels = (FMath::Max(0,95-Start)+4)/5;
+            if (L < GrowthLevels)
+            {
+                V.Target = FMath::Min(95, Start + 5*(L+1));
+                V.Progress = Knowledge;
+                V.Objective = FText::FromString(FString::Printf(TEXT("สะสมความรู้ให้ถึง %d คะแนน"),V.Target));
+            }
+            else
+            {
+                const int32 Needed = 2*(L-GrowthLevels+1);
+                V.Target = 2;
+                V.Progress = (Knowledge >= 95 ? 1 : 0) + (AnalysisCorrect + SafeDecisions >= Needed ? 1 : 0);
+                V.Objective = FText::FromString(FString::Printf(TEXT("ความรู้ 95 ขึ้นไป และสะสมคำตอบถูกจากแบบฝึกหรือรับมือมิจฉาชีพได้ดีรวม %d ข้อ"),Needed));
+            }
             V.RewardId = TEXT("LivingDiscount");
             V.RewardDescription = LOCTEXT("RepeatReward3", "คูปองลดค่าครองชีพ 200 บาท (หนึ่งใบต่อครั้ง)");
             break;
         }
         case 4:
         {
-            const int32 NeededBuys = 1 + L;
-            const float NeededCash = 4000.f + 2000.f * L;
+            const int32 NeededBuys = 1 + 2*L;
+            const float NeededCash = FMath::Min(12000.f, 4000.f + 2000.f * L);
             V.Target = 2;
             V.Progress = (Buys >= NeededBuys ? 1 : 0) + (Cash >= NeededCash ? 1 : 0);
             V.Objective = FText::FromString(FString::Printf(TEXT("ซื้อหุ้นสำเร็จสะสม %d ครั้ง และเหลือเงินสดอย่างน้อย %.0f บาท"), NeededBuys, NeededCash));
@@ -583,7 +596,7 @@ TArray<FInvestoryMilestoneView> UInvestoryEndlessComponent::GetMilestoneCatalog(
         case 5:
         {
             const int32 NeededPaid = 2 + 2 * L;
-            const float NeededCash = 5000.f + 2500.f * L;
+            const float NeededCash = FMath::Min(15000.f, 5000.f + 2500.f * L);
             V.Target = 2;
             V.Progress = (Paid >= NeededPaid ? 1 : 0) + (Cash >= NeededCash ? 1 : 0);
             V.Objective = FText::FromString(FString::Printf(TEXT("ชำระค่าครองชีพสะสม %d ครั้ง และเงินสดอย่างน้อย %.0f บาท"), NeededPaid, NeededCash));
@@ -595,10 +608,16 @@ TArray<FInvestoryMilestoneView> UInvestoryEndlessComponent::GetMilestoneCatalog(
         {
             const int32 NeedAttempts = 3 + L * 3;
             const int32 NeedCorrect = 2 + L * 2;
-            V.Target = 2;
-            V.Progress = (AnalysisAttempts >= NeedAttempts ? 1 : 0) +
-                (AnalysisCorrect >= NeedCorrect && AnalysisCorrect * 3 >= AnalysisAttempts * 2 ? 1 : 0);
-            V.Objective = FText::FromString(FString::Printf(TEXT("ทำแบบฝึกวิเคราะห์ต่างข้อกันสะสม %d ข้อ, ตอบถูกอย่างน้อย %d และรักษาความแม่นยำ 2/3"), NeedAttempts, NeedCorrect));
+            const bool bPracticePass = AnalysisAttempts >= NeedAttempts &&
+                AnalysisCorrect >= NeedCorrect && AnalysisCorrect * 3 >= AnalysisAttempts * 2;
+            // A second path stays open even when the practice pool runs out.
+            V.Target = NeedAttempts;
+            V.Progress = bPracticePass ? V.Target : FMath::Max(SafeDecisions,
+                FMath::Min(AnalysisCorrect, V.Target - 1));
+            if (NeedAttempts <= 12)
+                V.Objective = FText::FromString(FString::Printf(TEXT("ทำแบบฝึก %d ข้อขึ้นไป ถูกอย่างน้อย 2 ใน 3 หรือรับมือมิจฉาชีพได้ดีสะสม %d ครั้ง"),NeedAttempts,NeedAttempts));
+            else
+                V.Objective = FText::FromString(FString::Printf(TEXT("รับมือมิจฉาชีพระดับดีหรือดีที่สุดสะสม %d ครั้ง"),NeedAttempts));
             // Deep analysis is permanently unlocked the first time; repeat levels always award the same consumable.
             V.RewardId = TEXT("LivingDiscount");
             V.RewardDescription = LOCTEXT("RepeatReward6", "คูปองลดค่าครองชีพ 200 บาท (และปลดล็อกบทวิเคราะห์ข่าวเมื่อผ่านครั้งแรก)");
@@ -606,18 +625,18 @@ TArray<FInvestoryMilestoneView> UInvestoryEndlessComponent::GetMilestoneCatalog(
         }
         case 7:
         {
-            const int32 NeedTrades = 1 + L;
+            const int32 NeedTrades = 1 + 2*L;
             V.Target = 3;
-            V.Progress = (Buys >= NeedTrades ? 1 : 0) + (Sells >= NeedTrades ? 1 : 0) + (Views >= NeedTrades ? 1 : 0);
-            V.Objective = FText::FromString(FString::Printf(TEXT("ซื้อและขายหุ้นสำเร็จอย่างละ %d ครั้ง และเปิดพอร์ต %d ครั้ง"), NeedTrades, NeedTrades));
+            V.Progress = (Buys >= NeedTrades ? 1 : 0) + (Sells >= NeedTrades ? 1 : 0) + (Views >= NeedTrades || SafeDecisions >= 2*NeedTrades ? 1 : 0);
+            V.Objective = FText::FromString(FString::Printf(TEXT("ซื้อและขายอย่างละ %d ครั้ง พร้อมดูพอร์ต %d ครั้ง หรือรับมือมิจฉาชีพได้ดี %d ครั้งแทนการดูพอร์ต"), NeedTrades, NeedTrades, 2*NeedTrades));
             V.RewardId = TEXT("LivingDiscount");
             V.RewardDescription = LOCTEXT("RepeatReward7", "คูปองลดค่าครองชีพ 200 บาท (หนึ่งใบต่อครั้ง)");
             break;
         }
         case 8:
         {
-            const float NeedCash = 5000.f + 5000.f * L;
-            const int32 NeedHap = FMath::Min(80, 50 + 5 * L);
+            const float NeedCash = FMath::Min(20000.f, 5000.f + 5000.f * L);
+            const int32 NeedHap = FMath::Min(75, 40 + 3 * L);
             const int32 NeedKnowledge = FMath::Min(90, 30 + 5 * L);
             const int32 NeedBuys = 1 + L;
             V.Target = 4;
@@ -666,12 +685,12 @@ void UInvestoryEndlessComponent::RefreshConcurrentMilestones()
 
         if (V.RewardId == TEXT("FreeRest"))
         {
-            FreeRestCredits = FMath::Min(FreeRestCredits + 1, 10000);
+            FreeRestCredits = FMath::Min(GetFreeRestCredits() + 1, 10000);
             FreeRestExpiryLap = LastCompletedLap + 2;
         }
         else if (V.RewardId == TEXT("LivingDiscount"))
         {
-            LivingExpenseDiscountCredits = FMath::Min(LivingExpenseDiscountCredits + 1, 10000);
+            LivingExpenseDiscountCredits = FMath::Min((HasLivingExpenseDiscount() ? LivingExpenseDiscountCredits : 0) + 1, 10000);
             bHasLivingExpenseDiscount = true;
             LivingDiscountExpiryLap = LastCompletedLap + 2;
         }

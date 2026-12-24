@@ -38,7 +38,10 @@ void UInvestoryStatusComponent::ChangeKnowledge(int32 Amount)
     int32 Applied = Amount;
     if (Amount > 0 && MaxKnowledgeGainPerLap > 0)
     {
-        Applied = FMath::Min(Amount, FMath::Max(0, MaxKnowledgeGainPerLap - KnowledgeGainedThisLap));
+        // Use the pre-gain level so splitting a bonus into smaller calls cannot raise the cap.
+        const int32 Baseline = Knowledge - KnowledgeGainedThisLap;
+        const int32 Budget = FMath::Min(MaxKnowledgeGainPerLap, Baseline >= 90 ? 1 : (Baseline >= 70 ? 2 : MaxKnowledgeGainPerLap));
+        Applied = FMath::Min(Amount, FMath::Max(0, Budget - KnowledgeGainedThisLap));
         KnowledgeGainedThisLap += Applied;
     }
     Knowledge = FMath::Clamp(Knowledge + Applied, 0, 100);

@@ -48,6 +48,12 @@ private:
     UPROPERTY(Transient) TObjectPtr<UButton> AchievementTabButton;
     UPROPERTY(Transient) TObjectPtr<UProgressBar> TotalProgress;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> Toast;
+    UPROPERTY(Transient) TObjectPtr<UTextBlock> PageLabel;
+    UPROPERTY(Transient) TObjectPtr<UProgressBar> PageTrack;
+    int32 PageIndex = 0;
+    int32 PageCount = 1;
+    UFUNCTION() void PreviousPage();
+    UFUNCTION() void NextPage();
     bool bAchievementsTab = false;
     float RefreshTimer = 0.f;
     FString LastRowsKey;
