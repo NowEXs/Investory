@@ -6,6 +6,9 @@
 #include "InvestoryLearningComponent.h"
 #include "InvestoryEndlessComponent.h"
 #include "InvestoryAchievementComponent.h"
+#include "InvestoryMilestoneWidget.h"
+#include "Blueprint/UserWidget.h"
+#include "GameFramework/PlayerController.h"
 #include "InvestoryRunSaveGame.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
@@ -315,6 +318,24 @@ void AInvestoryCharacterBase::RestInsteadOfRoll()
 {
     FInvestoryRestResult Ignored;
     TryRestInsteadOfRoll(Ignored);
+}
+
+void AInvestoryCharacterBase::ToggleMilestonePanel()
+{
+    APlayerController* PC = Cast<APlayerController>(GetController());
+    if (!PC || !PC->IsLocalController()) return;
+
+    if (MilestonePanel && MilestonePanel->IsInViewport())
+    {
+        MilestonePanel->RemoveFromParent();
+        return;
+    }
+    if (!MilestonePanel)
+        MilestonePanel = CreateWidget<UInvestoryMilestoneWidget>(
+            PC, UInvestoryMilestoneWidget::StaticClass());
+    if (!MilestonePanel) return;
+    MilestonePanel->SetInvestorySources(EndlessComponent, AchievementComponent);
+    MilestonePanel->AddToViewport(100);
 }
 
 bool AInvestoryCharacterBase::SubmitAnalysisPracticeAnswer(UDataTable* QuestionTable, FName QuestionId,
@@ -1019,10 +1040,14 @@ bool AInvestoryCharacterBase::SaveCurrentRun(int32 BoardIndex, FString Slot, FTe
 
     S->LastCompletedLap = EndlessComponent->LastCompletedLap;
     S->MilestoneTier = EndlessComponent->CurrentMilestoneTier;
+    S->CompletedMilestoneIds = EndlessComponent->CompletedMilestoneIds;
+    S->MilestoneCompletionCounts = EndlessComponent->MilestoneCompletionCounts;
+    S->MilestoneLastRewardRoll = EndlessComponent->MilestoneLastRewardRoll;
     S->MilestonesCleared = EndlessComponent->MilestonesCleared;
     S->bRecoveryPending = EndlessComponent->bRecoveryMissionPending;
     S->FreeRestCredits = EndlessComponent->FreeRestCredits;
     S->bHasLivingExpenseDiscount = EndlessComponent->bHasLivingExpenseDiscount;
+    S->LivingExpenseDiscountCredits = EndlessComponent->LivingExpenseDiscountCredits;
     S->RemainingSetbackRolls = 0;
     S->ConsecutiveMilestoneFailures = EndlessComponent->ConsecutiveMilestoneFailures;
     S->FreeRestExpiryLap = EndlessComponent->FreeRestExpiryLap;
@@ -1102,7 +1127,7 @@ bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
     if (Slot.IsEmpty()) Slot = TEXT("Investory_Run_0");
     Slot = FPaths::MakeValidFileName(Slot);
     const UInvestoryRunSaveGame* S = Cast<UInvestoryRunSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
-    if (!S || (S->Version != 2 && S->Version != 3) || S->LastCompletedLap < 1 || S->BoardIndex < 0 || S->BoardIndex > 32)
+    if (!S || (S->Version != 2 && S->Version != 3 && S->Version != 4 && S->Version != 5) || S->LastCompletedLap < 1 || S->BoardIndex < 0 || S->BoardIndex > 32)
     {
         OutMessage = FText::FromString(TEXT("ไม่พบไฟล์บันทึกที่รองรับหรือข้อมูลรอบไม่ถูกต้อง"));
         return false;
@@ -1134,12 +1159,47 @@ bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
 
     EndlessComponent->LastCompletedLap = S->LastCompletedLap;
     EndlessComponent->CurrentMilestoneTier = S->MilestoneTier;
-    EndlessComponent->MilestonesCleared = S->MilestonesCleared;
+    EndlessComponent->CompletedMilestoneIds.Reset();
+    if (S->Version >= 4)
+    {
+        EndlessComponent->CompletedMilestoneIds = S->CompletedMilestoneIds;
+    }
+    else
+    {
+        // Migrate sequential V2/V3 saves without re-granting old milestone rewards.
+        const int32 PreviouslyPassed = FMath::Clamp(S->MilestoneTier - 1, 0, 8);
+        for (int32 Tier = 1; Tier <= PreviouslyPassed; ++Tier)
+        {
+            FName Id;
+            FText Title, Objective;
+            EndlessComponent->GetMilestone(Tier, Id, Title, Objective);
+            if (!Id.IsNone()) EndlessComponent->CompletedMilestoneIds.AddUnique(Id);
+        }
+    }
+    // V5 repeatable milestones. Older save's completed goals migrate as one earned level.
+    EndlessComponent->MilestoneCompletionCounts.Reset();
+    EndlessComponent->MilestoneLastRewardRoll.Reset();
+    if (S->Version >= 5)
+    {
+        EndlessComponent->MilestoneCompletionCounts = S->MilestoneCompletionCounts;
+        EndlessComponent->MilestoneLastRewardRoll = S->MilestoneLastRewardRoll;
+    }
+    else
+    {
+        for (const FName& Id : EndlessComponent->CompletedMilestoneIds)
+        {
+            EndlessComponent->MilestoneCompletionCounts.Add(Id, 1);
+            EndlessComponent->MilestoneLastRewardRoll.Add(Id, S->RollCount);
+        }
+    }
+    EndlessComponent->SetComponentTickEnabled(!S->bRetired);
+    EndlessComponent->MilestonesCleared = S->Version >= 5 ? S->MilestonesCleared : EndlessComponent->CompletedMilestoneIds.Num();
     EndlessComponent->FreeRestCredits = S->FreeRestCredits;
     EndlessComponent->bHasLivingExpenseDiscount = S->bHasLivingExpenseDiscount;
+    EndlessComponent->LivingExpenseDiscountCredits = S->Version >= 5 ? S->LivingExpenseDiscountCredits : (S->bHasLivingExpenseDiscount ? 1 : 0);
     // Never restore old milestone penalties from V2 saves.
     EndlessComponent->RemainingSetbackRolls = 0;
-    EndlessComponent->ConsecutiveMilestoneFailures = S->Version >= 3 ? S->ConsecutiveMilestoneFailures : 0;
+    EndlessComponent->ConsecutiveMilestoneFailures = 0; // Parallel goals never penalize.
     EndlessComponent->FreeRestExpiryLap = S->Version >= 3 ? S->FreeRestExpiryLap : S->LastCompletedLap + 2;
     EndlessComponent->LivingDiscountExpiryLap = S->Version >= 3 ? S->LivingDiscountExpiryLap : S->LastCompletedLap + 2;
     EndlessComponent->bHasDeepNewsAnalysisUnlock = S->Version >= 3 && S->bHasDeepNewsAnalysisUnlock;
@@ -1157,7 +1217,7 @@ bool AInvestoryCharacterBase::LoadCurrentRun(FString Slot, int32& OutBoardIndex,
     EndlessComponent->PreviousLivingExpensesPaid = S->Version >= 3 ? S->PreviousLivingExpensesPaid : S->Progress.LivingExpensePaidCount;
     EndlessComponent->PreviousAnalysisAttempts = S->Version >= 3 ? S->PreviousAnalysisAttempts : 0;
     EndlessComponent->PreviousAnalysisCorrect = S->Version >= 3 ? S->PreviousAnalysisCorrect : 0;
-    EndlessComponent->bRecoveryMissionPending = S->Version >= 3 && S->bRecoveryPending;
+    EndlessComponent->bRecoveryMissionPending = false; // Parallel goals have no failure state.
     EndlessComponent->bRetired = S->bRetired;
     EndlessComponent->bAtLapBoundary = true;
     EndlessComponent->PreviousNetWorth = S->PreviousNetWorth;

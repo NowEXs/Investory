@@ -1,0 +1,52 @@
+{
+  "schema": 2,
+  "title": "INVESTORY Build Startup Smoke",
+  "level": "/Game/TopDown/Lvl_TopDown",
+  "rate": 60,
+  "description": "Startup-only automated checks after build repair. Does not grade dice, trading, events or save/load.",
+  "tracks": [
+    {
+      "id": "player",
+      "title": "Idle player",
+      "performer": {
+        "kind": "player",
+        "client": 0
+      },
+      "mute": false,
+      "solo": false,
+      "instances": [
+        {
+          "id": "idle",
+          "clip": "investory-idle-smoke",
+          "at": 0
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "dice-ui",
+      "title": "Dice HUD becomes visible",
+      "at": 60,
+      "length": 480,
+      "mode": "by_end",
+      "expect": {
+        "value": "WBP_Dice",
+        "op": "visible"
+      }
+    },
+    {
+      "id": "pawn",
+      "title": "Player pawn exists with readable position",
+      "at": 60,
+      "length": 180,
+      "mode": "by_end",
+      "expect": {
+        "value": "pos_z",
+        "op": "gt",
+        "target": -10000
+      }
+    }
+  ],
+  "regions": []
+}

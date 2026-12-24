@@ -81,6 +81,10 @@ public:
     /** Call for each newly completed lap. Never call from a repeated widget Construct event. */
     UFUNCTION(BlueprintCallable, Category="Investory|Achievements")
     void EvaluateCompletedLap(const FInvestoryEndlessLapReport& Report, const FInvestoryPlayerProgress& Progress);
+    /** Update permanent MilestoneMaster progress when a concurrent goal unlocks, before any completed lap. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Achievements")
+    void EvaluateLiveMilestoneProgress(const FInvestoryPlayerProgress& Progress, int32 MilestonesClearedThisRun);
+
 
 protected:
     virtual void BeginPlay() override;

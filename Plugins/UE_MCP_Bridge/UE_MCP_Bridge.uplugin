@@ -1,0 +1,143 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.4.16",
+	"FriendlyName": "UE MCP Bridge",
+	"Description": "C++ WebSocket bridge for UE-MCP, providing 1466+ editor actions over the MCP protocol",
+	"Category": "Developer Tools",
+	"CreatedBy": "UE-MCP",
+	"CreatedByURL": "",
+	"DocsURL": "",
+	"MarketplaceURL": "",
+	"SupportURL": "",
+	"CanContainContent": false,
+	"Installed": true,
+	"Modules": [
+		{
+			"Name": "UE_MCP_BridgeStatus",
+			"Type": "Editor",
+			"LoadingPhase": "PostConfigInit"
+		},
+		{
+			"Name": "UE_MCP_BridgeRuntime",
+			"Type": "DeveloperTool",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "UE_MCP_Bridge",
+			"Type": "Editor",
+			"LoadingPhase": "PostEngineInit"
+		},
+		{
+			"Name": "UE_MCP_BridgeMVVM",
+			"Type": "Editor",
+			"LoadingPhase": "None"
+		},
+		{
+			"Name": "UE_MCP_BridgeStream",
+			"Type": "Editor",
+			"LoadingPhase": "None"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "PythonScriptPlugin",
+			"Enabled": true
+		},
+		{
+			"Name": "DataValidation",
+			"Enabled": true
+		},
+		{
+			"Name": "EditorScriptingUtilities",
+			"Enabled": true
+		},
+		{
+			"Name": "EnhancedInput",
+			"Enabled": true
+		},
+		{
+			"Name": "GameplayAbilities",
+			"Enabled": true
+		},
+		{
+			"Name": "GameplayTagsEditor",
+			"Enabled": true
+		},
+		{
+			"Name": "Niagara",
+			"Enabled": true
+		},
+		{
+			"Name": "PCG",
+			"Enabled": true
+		},
+		{
+			"Name": "IKRig",
+			"Enabled": true
+		},
+		{
+			"Name": "ControlRig",
+			"Enabled": true
+		},
+		{
+			"Name": "PoseSearch",
+			"Enabled": true
+		},
+		{
+			"Name": "Chooser",
+			"Enabled": true
+		},
+		{
+			"Name": "PropertyBindingUtils",
+			"Enabled": true
+		},
+		{
+			"Name": "Metasound",
+			"Enabled": true
+		},
+		{
+			"Name": "Synthesis",
+			"Enabled": true
+		},
+		{
+			"Name": "Fab",
+			"Enabled": true,
+			"Optional": true
+		},
+		{
+			"Name": "StateTree",
+			"Enabled": true
+		},
+		{
+			"Name": "GeometryProcessing",
+			"Enabled": true
+		},
+		{
+			"Name": "ModelViewViewModel",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "ModelContextProtocol",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "ToolsetRegistry",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "SemanticSearch",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "PixelStreaming2",
+			"Enabled": false,
+			"Optional": true
+		}
+	],
+	"EngineVersion": "5.7.0"
+}

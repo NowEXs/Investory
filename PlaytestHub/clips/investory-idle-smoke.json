@@ -1,0 +1,9 @@
+{
+  "schema": 2,
+  "title": "INVESTORY idle startup",
+  "performer": "player",
+  "rate": 60,
+  "length": 600,
+  "description": "No injected inputs; startup-only smoke, no gameplay claims.",
+  "input": []
+}

@@ -11,6 +11,7 @@
 class UInvestoryStatusComponent;
 class UInvestoryInvestmentComponent;
 class UInvestoryAchievementComponent;
+class UInvestoryMilestoneWidget;
 
 USTRUCT(BlueprintType)
 struct FInvestoryTurnResult
@@ -98,6 +99,14 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investory|Components")
     TObjectPtr<UInvestoryAchievementComponent> AchievementComponent;
+    /** Opens/closes the runtime-built, Thai Milestones + Achievements panel.
+        Wire this to a button inside WBP_Objective or your HUD. */
+    UFUNCTION(BlueprintCallable, Category="Investory|UI")
+    void ToggleMilestonePanel();
+
+    UPROPERTY(Transient)
+    TObjectPtr<UInvestoryMilestoneWidget> MilestonePanel;
+
 
     /** Only call after EndTurn at a completed lap boundary; BoardIndex is read from the board Blueprint. */
     UFUNCTION(BlueprintCallable, Category="Investory|Save")

@@ -54,6 +54,26 @@ struct FInvestoryEndlessLapReport
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless") FString RoundGrade = TEXT("F");
 };
 
+/** Milestones can progress and complete concurrently; no lap gate or ordered tier. */
+USTRUCT(BlueprintType)
+struct FInvestoryMilestoneView
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") FName Id = NAME_None;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") int32 DisplayOrder = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") FText Title;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") FText Objective;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") FText RewardDescription;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") FName RewardId = NAME_None;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") bool bCompleted = false;
+    /** Number of times this goal has paid out; next level is CompletionCount + 1. */
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") int32 CompletionCount = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") int32 CurrentLevel = 1;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") int32 Progress = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") int32 Target = 1;
+    UPROPERTY(BlueprintReadOnly, Category="Investory|Milestone") FText ProgressText;
+};
+
 /** Per-question immutable learning log. Unique QuestionId per session. */
 USTRUCT(BlueprintType)
 struct FInvestoryAnalysisPracticeRecord
@@ -82,6 +102,7 @@ struct FInvestoryEndlessFinalReport
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInvestoryEndlessLapCompleted, FInvestoryEndlessLapReport, Report);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnInvestoryMilestoneUnlocked, FName, MilestoneId, FName, RewardId);
 
 /**
  * Endless progression (separate from the thesis's terminal/final evaluation).
@@ -116,6 +137,27 @@ public:
 
     UPROPERTY(BlueprintAssignable, Category="Investory|Endless")
     FOnInvestoryEndlessLapCompleted OnEndlessLapCompleted;
+    /** Fires for each newly completed LEVEL. Milestone IDs may be emitted again at higher levels. */
+    UPROPERTY(BlueprintAssignable, Category="Investory|Milestone")
+    FOnInvestoryMilestoneUnlocked OnMilestoneUnlocked;
+
+    /** All 8 tasks are available at once. Safe pure query: does not award anything. */
+    UFUNCTION(BlueprintPure, Category="Investory|Milestone")
+    TArray<FInvestoryMilestoneView> GetMilestoneCatalog() const;
+
+    UFUNCTION(BlueprintPure, Category="Investory|Milestone")
+    int32 GetCompletedMilestoneCount() const { return CompletedMilestoneIds.Num(); }
+
+    UFUNCTION(BlueprintPure, Category="Investory|Milestone")
+    int32 GetTotalMilestoneRewards() const { return MilestonesCleared; }
+
+    UFUNCTION(BlueprintPure, Category="Investory|Milestone")
+    bool IsMilestoneCompleted(FName MilestoneId) const { return CompletedMilestoneIds.Contains(MilestoneId); }
+
+    /** Call after an event/trade/quiz if immediate refresh is desired; also checked every 0.25s. */
+    UFUNCTION(BlueprintCallable, Category="Investory|Milestone")
+    void RefreshConcurrentMilestones();
+
 
     UPROPERTY(BlueprintReadOnly, Category="Investory|Endless")
     TArray<FInvestoryEndlessLapReport> LapHistory;
@@ -188,7 +230,7 @@ public:
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
     bool HasLivingExpenseDiscount() const
     {
-        return bHasLivingExpenseDiscount && (LivingDiscountExpiryLap <= 0 || LastCompletedLap < LivingDiscountExpiryLap);
+        return (LivingExpenseDiscountCredits > 0 || bHasLivingExpenseDiscount) && (LivingDiscountExpiryLap <= 0 || LastCompletedLap < LivingDiscountExpiryLap);
     }
 
     UFUNCTION(BlueprintPure, Category="Investory|Endless")
@@ -208,6 +250,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Investory|Endless|Log")
     bool ExportLapReportsCsv(FString& OutPath) const;
 
+protected:
+    virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
 private:
     friend class AInvestoryCharacterBase; // Explicit run SaveGame snapshot/restore.
 
@@ -215,10 +260,17 @@ private:
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bAtLapBoundary = false;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 LastCompletedLap = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 CurrentMilestoneTier = 1;
+    /** Compatibility: list of goal IDs that have been completed at least once. */
+    UPROPERTY(VisibleAnywhere, Category="Investory|Milestone") TArray<FName> CompletedMilestoneIds;
+    /** Persistent per-goal completed levels. Missing means level zero. */
+    UPROPERTY(VisibleAnywhere, Category="Investory|Milestone") TMap<FName, int32> MilestoneCompletionCounts;
+    /** Prevent multiple rewards for the same goal during one successful dice roll. */
+    UPROPERTY(VisibleAnywhere, Category="Investory|Milestone") TMap<FName, int32> MilestoneLastRewardRoll;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 MilestonesCleared = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bRecoveryMissionPending = false;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 FreeRestCredits = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") bool bHasLivingExpenseDiscount = false;
+    UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 LivingExpenseDiscountCredits = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 RemainingSetbackRolls = 0; // Legacy, always 0.
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 ConsecutiveMilestoneFailures = 0;
     UPROPERTY(VisibleAnywhere, Category="Investory|Endless") int32 FreeRestExpiryLap = 0;

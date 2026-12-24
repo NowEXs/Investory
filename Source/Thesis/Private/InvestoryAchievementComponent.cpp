@@ -188,6 +188,19 @@ void UInvestoryAchievementComponent::EvaluateCompletedLap(const FInvestoryEndles
     SavePermanentAchievements();
 }
 
+void UInvestoryAchievementComponent::EvaluateLiveMilestoneProgress(
+    const FInvestoryPlayerProgress& P, int32 MilestonesClearedThisRun)
+{
+    if (P.SessionId.IsEmpty() || MilestonesClearedThisRun < 0) return;
+    FInvestoryAchievementRunCursor& Cursor = SessionCursors.FindOrAdd(P.SessionId);
+    const int32 Delta = FMath::Max(0, MilestonesClearedThisRun - Cursor.MilestonesCleared);
+    if (Delta <= 0) return;
+    TotalMilestonesCleared += Delta;
+    Cursor.MilestonesCleared = FMath::Max(Cursor.MilestonesCleared, MilestonesClearedThisRun);
+    if (TotalMilestonesCleared >= 10) UnlockOnce(TEXT("MilestoneMaster"));
+    SavePermanentAchievements();
+}
+
 TArray<FInvestoryAchievementView> UInvestoryAchievementComponent::GetAchievementCatalog() const
 {
     TArray<FInvestoryAchievementView> Items;

@@ -20,3 +20,5 @@ Saved/
 # OS files
 .DS_Store
 Thumbs.db
+ue-mcp.local.yml
+.ue-mcp/sources/

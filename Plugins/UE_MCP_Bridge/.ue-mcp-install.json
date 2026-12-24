@@ -1,0 +1,7 @@
+{
+  "kind": "binary",
+  "engine": "5.7",
+  "platform": "Win64",
+  "version": "1.4.16",
+  "source": true
+}
