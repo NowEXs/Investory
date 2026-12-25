@@ -3,6 +3,13 @@
 	"EngineAssociation": "5.7",
 	"Category": "",
 	"Description": "",
+	"Modules": [
+		{
+			"Name": "Thesis",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
 	"Plugins": [
 		{
 			"Name": "PythonScriptPlugin",
@@ -25,14 +32,10 @@
 		},
 		{
 			"Name": "UE_MCP_Studio",
-			"Enabled": true
-		}
-	],
-	"Modules": [
-		{
-			"Name": "Thesis",
-			"Type": "Runtime",
-			"LoadingPhase": "Default"
+			"Enabled": true,
+			"SupportedTargetPlatforms": [
+				"Win64"
+			]
 		}
 	]
 }
